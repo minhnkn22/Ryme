@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/ble/garmin_link.dart';
 import 'package:openstrap_edge/ble/sensor_firmware.dart';
 import 'package:openstrap_edge/state/app_state.dart';
+import 'package:openstrap_edge/rhythm/native.dart';
 import 'package:openstrap_edge/sync/paired_device.dart';
 import 'package:openstrap_edge/ui2/pairing/whoop_firmware_warning.dart';
 import 'package:openstrap_edge/ui2/profile/devices.dart';
@@ -50,6 +51,17 @@ class _BandApp extends AppState {
     notifyListeners();
   }
 
+  DateTime? stored;
+  DateTime? pending;
+  @override
+  DateTime? get lastRecordAt => stored;
+  @override
+  bool get bandRecordTimeUnknown => false;
+  @override
+  Future<void> syncNow() async {
+    stored = pending;
+  }
+
   // The detail route normally uses these hooks to request platform HR streaming.
   @override
   void retainLiveHrView() {}
@@ -77,6 +89,56 @@ Future<void> _openSources(WidgetTester tester, _BandApp app) async {
 void main() {
   const firstAddress = 'AA:BB:CC:DD:EE:01';
   const secondAddress = 'AA:BB:CC:DD:EE:02';
+
+  test('history check distinguishes empty responses and untrusted clocks', () {
+    final now = DateTime(2026, 12, 24);
+    expect(historyObservation(null, null, now), contains('No dated record'));
+    expect(
+      historyObservation(null, now, now, untrustedClock: true),
+      contains('unreliable'),
+    );
+    expect(
+      historyObservation(null, now.add(const Duration(hours: 1)), now),
+      contains('unreliable'),
+    );
+  });
+
+  testWidgets(
+    '50.44.1.0 checks actual progress and forgets results on switching bands',
+    (tester) async {
+      final app = _BandApp()
+        ..connect(firstAddress, name: 'WHOOP 5.0')
+        ..reportFirmware('50.44.1.0')
+        ..stored = DateTime(2025, 1, 1, 12, 30)
+        ..pending = DateTime(2025, 1, 1, 12, 30);
+      tester.view.physicalSize = const Size(390, 930);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(app.dispose);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppState>.value(
+          value: app,
+          child: MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: const BandCheck(),
+          ),
+        ),
+      );
+      expect(find.textContaining('HISTORY UNVERIFIED'), findsOneWidget);
+      await tester.tap(find.text('Sync and check history'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No newer record observed'), findsOneWidget);
+      app.pending = DateTime(2025, 1, 1, 12, 35);
+      await tester.tap(find.text('Sync and check history'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Stored history advanced'), findsOneWidget);
+      app.connect(secondAddress);
+      await tester.pump();
+      expect(find.textContaining('Stored history advanced'), findsNothing);
+      expect(find.textContaining('HISTORY UNVERIFIED'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   // why: the warning must show the connected band's report as it arrives.
   // # catches: static advisory copy used as the current firmware, or the list

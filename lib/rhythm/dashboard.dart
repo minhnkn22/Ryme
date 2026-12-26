@@ -188,13 +188,13 @@ class Dashboard extends StatelessWidget {
                 child: _monitor(
                   'Health monitor',
                   LucideIcons.heartPulse,
-                  data.measured == 3
+                  data.measured == data.vitals.length
                       ? 'Recorded'
                       : data.measured == 0
                       ? 'Waiting'
                       : 'Partial',
-                  '${data.measured}/3 vitals',
-                  data.measured == 3 ? mint : subtle,
+                  '${data.measured}/${data.vitals.length} vitals',
+                  data.measured == data.vitals.length ? mint : subtle,
                   Destination.health,
                 ),
               ),

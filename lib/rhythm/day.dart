@@ -53,6 +53,20 @@ String count(num? value) => figure(
   value,
 ).replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
 
+// Public WHOOP display bands. Never feed these presentation thresholds
+// into OpenStrap readiness, notification or training decisions.
+Color recoveryTint(num? value) {
+  if (value == null || !value.isFinite) return const Color(0xffabb5bd);
+  final pct = value.round();
+  return pct <= 33
+      ? red
+      : pct <= 66
+      ? amber
+      : green;
+}
+
+typedef Comparison = ({String range, int direction});
+
 class DayReadings {
   final num? minutes,
       need,
@@ -65,10 +79,16 @@ class DayReadings {
       energy,
       target,
       stress,
-      efficiency;
+      efficiency,
+      oxygen,
+      performance,
+      consistency,
+      sleepDebt;
   final bool provisional, sleepPending;
   final String? stressLevel, recoveryReason, bedtime;
-  final Color recoveryColor;
+  final bool exportedRecovery, exportedStrain, absoluteTemp;
+  final String? temperature;
+  final List<Comparison?> comparisons;
   final List<int>? zones;
   final List<Entry> entries;
   final List<double?> pulse;
@@ -95,7 +115,15 @@ class DayReadings {
     this.stages,
     this.efficiency,
     this.bedtime,
-    this.recoveryColor = green,
+    this.oxygen,
+    this.performance,
+    this.consistency,
+    this.sleepDebt,
+    this.temperature,
+    this.absoluteTemp = false,
+    this.exportedRecovery = false,
+    this.exportedStrain = false,
+    this.comparisons = const [],
     this.provisional = false,
     this.sleepPending = false,
     this.recoveryReason,
@@ -105,19 +133,51 @@ class DayReadings {
   SleepRingModel? get sleep => minutes == null || need == null || need! <= 0
       ? null
       : sleepRingModel(durationMin: minutes!, needMin: need);
-  List<Stat> get vitals => [
-    (LucideIcons.activity, 'Heart rate variability', '${figure(hrv)} ms'),
-    (LucideIcons.heartPulse, 'Resting heart rate', '${figure(resting)} bpm'),
-    (LucideIcons.wind, 'Respiratory rate', '${figure(respiration, 1)} /min'),
+  List<Stat> get coreVitals => [
+    (
+      LucideIcons.activity,
+      'Heart rate variability',
+      hrv == null ? '—' : '${figure(hrv)} ms',
+    ),
+    (
+      LucideIcons.heartPulse,
+      'Resting heart rate',
+      resting == null ? '—' : '${figure(resting)} bpm',
+    ),
+    (
+      LucideIcons.wind,
+      'Respiratory rate',
+      respiration == null ? '—' : '${figure(respiration, 1)} /min',
+    ),
   ];
-  int get measured => [hrv, resting, respiration].whereType<num>().length;
+  List<Stat> get vitals => [
+    ...coreVitals,
+    (
+      LucideIcons.droplets,
+      'Blood oxygen',
+      oxygen == null ? '—' : '${figure(oxygen)}%',
+    ),
+    (
+      LucideIcons.thermometer,
+      absoluteTemp ? 'Skin temperature' : 'Skin temp. change',
+      temperature ?? '—',
+    ),
+  ];
+  int get measured =>
+      [hrv, resting, respiration, oxygen, temperature].nonNulls.length;
+  bool exported(Destination route) => switch (route) {
+    Destination.sleep => performance != null,
+    Destination.recovery => exportedRecovery,
+    Destination.strain => exportedStrain,
+    _ => false,
+  };
   String get heading {
     if (provisional || sleepPending) return 'Syncing your night';
     if (recovery == null) return 'Building your baseline';
     if (target != null && strain != null && strain! >= target!) {
       return 'Strain target reached';
     }
-    return 'Daily outlook';
+    return 'Your day ahead';
   }
 
   String get summary {
@@ -140,27 +200,49 @@ class DayReadings {
 
   List<Score> get scores {
     final s = sleep;
+    final perf = performance;
     final z = zones;
     final hasZones = z != null && z.length == 5;
     return [
       (
         label: 'Sleep',
-        detail: s == null ? 'Time asleep' : 'Sleep vs. need',
-        number: s == null ? hours(minutes) : '${s.pct}',
-        unit: s == null ? '' : '%',
-        fraction: s?.sweep,
+        detail: perf != null
+            ? 'Sleep performance'
+            : s == null
+            ? 'Time asleep'
+            : 'Sleep vs. need',
+        number: perf != null
+            ? figure(perf)
+            : s == null
+            ? hours(minutes)
+            : '${s.pct}',
+        unit: perf == null && s == null ? '' : '%',
+        fraction: perf != null ? perf / 100 : s?.sweep,
         color: ice,
         route: Destination.sleep,
-        note: sleepPending
+        note: perf != null
+            ? 'WHOOP export'
+            : sleepPending
             ? 'Syncing'
             : s == null
             ? 'Hours asleep'
             : '',
-        explanation:
-            'The percentage compares time asleep with your estimated sleep need. When there is no personal target, the dial shows hours and minutes only.',
+        explanation: perf != null
+            ? 'Sleep Performance comes directly from your WHOOP export. Sleep efficiency measures the share of time in bed spent asleep.'
+            : 'The percentage compares time asleep with your estimated sleep need. When there is no personal target, the dial shows hours and minutes only.',
         stats: [
           (LucideIcons.moon, 'Time asleep', hours(minutes)),
           (LucideIcons.bed, 'Sleep need', hours(need)),
+          if (perf != null && s != null)
+            (LucideIcons.target, 'Sleep vs. need', '${s.pct}%'),
+          if (consistency != null)
+            (
+              LucideIcons.calendarDays,
+              'Sleep consistency',
+              '${figure(consistency)}%',
+            ),
+          if (sleepDebt != null)
+            (LucideIcons.clock, 'Sleep debt', hours(sleepDebt)),
           (
             LucideIcons.timer,
             'Sleep efficiency',
@@ -176,17 +258,27 @@ class DayReadings {
         number: figure(recovery),
         unit: recovery == null ? '' : '%',
         fraction: recovery == null ? null : recovery! / 100,
-        color: recoveryColor,
-        note: provisional
+        color: recoveryTint(recovery),
+        note: exportedRecovery
+            ? 'WHOOP export'
+            : provisional
             ? 'Provisional'
             : recovery == null
             ? 'Calibrating'
             : '',
         route: Destination.recovery,
-        explanation: recovery == null
+        explanation: exportedRecovery
+            ? 'This is the Recovery score saved in your WHOOP export for this morning.'
+            : recovery == null
             ? summary
             : 'OpenStrap compares eligible overnight signals with your own baseline. Heart rate variability, resting heart rate, breathing rate and settled skin temperature can contribute. This is an estimate.',
-        stats: [...vitals, (LucideIcons.moon, 'Time asleep', hours(minutes))],
+        stats: [
+          ...coreVitals,
+          if (perf != null)
+            (LucideIcons.moon, 'Sleep performance', '${figure(perf)}%')
+          else
+            (LucideIcons.moon, 'Time asleep', hours(minutes)),
+        ],
       ),
       (
         label: 'Strain',
@@ -195,10 +287,11 @@ class DayReadings {
         unit: '',
         fraction: strain == null ? null : strain! / 21,
         color: blue,
-        note: '',
+        note: exportedStrain ? 'WHOOP export' : '',
         route: Destination.strain,
-        explanation:
-            'Day strain represents accumulated cardiovascular load on a 0–21 scale. The score is nonlinear. Individual workouts cannot be added together to get day strain.',
+        explanation: exportedStrain
+            ? 'This is the day Strain score saved in your WHOOP export. Your export may omit individual heart rate samples and zone durations.'
+            : 'Day strain represents accumulated cardiovascular load on a 0–21 scale. The score is nonlinear. Individual workouts cannot be added together to get day strain.',
         stats: [
           (
             LucideIcons.heartPulse,

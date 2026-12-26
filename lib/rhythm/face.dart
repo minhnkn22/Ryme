@@ -224,8 +224,28 @@ class _Arc extends CustomPainter {
       value != old.value || color != old.color || target != old.target;
 }
 
+class HealthMetrics extends StatelessWidget {
+  const HealthMetrics(this.data, this.date, {super.key});
+  final DayReadings data;
+  final String date;
+  @override
+  Widget build(BuildContext context) => Metrics(
+    data.vitals,
+    comparisons: data.comparisons,
+    footer:
+        '$date  •  ${data.measured} of ${data.vitals.length} recorded. '
+        'A dash means no reading. Personal ranges require at least 14 qualifying nights.',
+  );
+}
+
 class Metrics extends StatelessWidget {
-  const Metrics(this.rows, {super.key, this.footer});
+  const Metrics(
+    this.rows, {
+    super.key,
+    this.footer,
+    this.comparisons = const [],
+  });
+  final List<Comparison?> comparisons;
   final List<Stat> rows;
   final String? footer;
   @override
@@ -241,13 +261,25 @@ class Metrics extends StatelessWidget {
                 Icon(row.$1, size: 19, color: subtle),
                 const SizedBox(width: 11),
                 Expanded(
-                  child: Text(
-                    row.$2.toUpperCase(),
-                    style: micro.copyWith(letterSpacing: .7),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        row.$2.toUpperCase(),
+                        style: micro.copyWith(letterSpacing: .7),
+                      ),
+                      if (i < comparisons.length && comparisons[i] != null)
+                        Text(
+                          'Usual  ${comparisons[i]!.range}',
+                          style: body.copyWith(fontSize: 12, color: subtle),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
                 Text(row.$3, style: title.copyWith(fontSize: 17)),
+                if (i < comparisons.length && comparisons[i] != null)
+                  _RangeMark(comparisons[i]!.direction),
               ],
             ),
           ),
@@ -262,6 +294,26 @@ class Metrics extends StatelessWidget {
     ),
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
   );
+}
+
+class _RangeMark extends StatelessWidget {
+  final int direction;
+  const _RangeMark(this.direction);
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon, color) = switch (direction) {
+      1 => ('Above usual', Icons.arrow_drop_up, amber),
+      -1 => ('Below usual', Icons.arrow_drop_down, amber),
+      _ => ('Within usual range', Icons.circle, mint),
+    };
+    return Tooltip(
+      message: label,
+      child: SizedBox(
+        width: 20,
+        child: Icon(icon, color: color, size: direction == 0 ? 7 : 20),
+      ),
+    );
+  }
 }
 
 class Breakdown extends StatelessWidget {
@@ -297,7 +349,9 @@ class Breakdown extends StatelessWidget {
                     builder: (c) => AlertDialog(
                       title: Text(score.detail),
                       content: Text(
-                        '${score.explanation}\n\nLocal estimates from OpenStrap analytics. These are not official WHOOP scores or medical advice.',
+                        data.exported(score.route)
+                            ? score.explanation
+                            : '${score.explanation}\n\nRhythm uses OpenStrap estimates for fitness tracking. These scores may differ from WHOOP.',
                       ),
                       actions: [
                         TextButton(
@@ -327,11 +381,18 @@ class Breakdown extends StatelessWidget {
             const SizedBox(height: 26),
             Metrics(
               score.stats,
+              comparisons: score.route == Destination.recovery
+                  ? data.comparisons
+                  : const [],
               footer: switch (score.route) {
+                _ when data.exported(score.route) =>
+                  'Score imported from your WHOOP export.',
                 Destination.sleep =>
                   'Sleep stages are estimates from wrist data.',
                 Destination.recovery =>
-                  'Compared with your personal baseline when available.',
+                  data.comparisons.nonNulls.isNotEmpty
+                      ? 'Arrows show readings above or below your usual range. Dots mark readings inside it.'
+                      : 'Personal ranges require at least 14 qualifying nights.',
                 _ => 'Zone durations are hours and minutes.',
               },
             ),

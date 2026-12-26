@@ -155,6 +155,7 @@ class WhoopImporter {
     'score de récupération %': 'recovery score %',
     'fréquence cardiaque au repos (bpm)': 'resting heart rate (bpm)',
     'variabilité de la fréquence cardiaque (ms)': 'heart rate variability (ms)',
+    'température cutanée (celsius)': 'skin temp (celsius)',
     "niveau d'oxygène %": 'blood oxygen %',
     'effort du jour': 'day strain',
     'dépense énergétique (cal.)': 'energy burned (cal)',
@@ -169,6 +170,10 @@ class WhoopImporter {
     'durée du sommeil paradoxal (min)': 'rem duration (min)',
     "temps d'éveil (min)": 'awake duration (min)',
     'efficacité du sommeil %': 'sleep efficiency %',
+    'performance sommeil %': 'sleep performance %',
+    'régularité du sommeil %': 'sleep consistency %',
+    'besoins en sommeil (min)': 'sleep need (min)',
+    'dette de sommeil (min)': 'sleep debt (min)',
     'sieste': 'nap',
     "heure de début de l'entraînement": 'workout start time',
     "heure de fin de l'entraînement": 'workout end time',
@@ -285,6 +290,55 @@ class WhoopImporter {
     }
   }
 
+  // The read-only comparison and import must agree about local wake dates,
+  // naps, French headers and columns split across the two daily CSVs.
+  static Map<String, int> _columns(List<String> header) {
+    final col = <String, int>{
+      for (var i = 0; i < header.length; i++) header[i].trim().toLowerCase(): i
+    };
+    for (final entry in col.entries.toList()) {
+      // French typography: a no-break space before '%' and a curly
+      // apostrophe would otherwise drop the column without a word.
+      final canonical = _frenchHeaders[entry.key
+          .replaceAll(RegExp('[  ]'), ' ')
+          .replaceAll('’', "'")];
+      if (canonical != null) col.putIfAbsent(canonical, () => entry.value);
+    }
+    return col;
+  }
+
+  static void _addDay(Map<String, Map<String, dynamic>> days, _Row row) {
+    final extracted = _extractDayFields(row);
+    if (extracted == null) return;
+    final (date, fields) = extracted;
+    final merged = days.putIfAbsent(date, () => {});
+    for (final e in fields.entries) {
+      merged.update(e.key, (old) => e.value ?? old, ifAbsent: () => e.value);
+    }
+  }
+
+  /// Read reference values without writing snapshots, workouts or preferences.
+  static Future<Map<String, Map<String, dynamic>>> readReferenceDays(
+    List<String> paths,
+  ) async {
+    final files = await resolveImportCsvPaths(paths, flavor: 'WHOOP');
+    try {
+      final days = <String, Map<String, dynamic>>{};
+      for (final path in files.paths) {
+        final rows = await _readCsv(path);
+        if (rows.isEmpty) continue;
+        final col = _columns(rows.first);
+        if (_classify(col) != _Kind.day) continue;
+        for (final row in rows.skip(1)) {
+          if (row.isNotEmpty) _addDay(days, _Row(col, row));
+        }
+      }
+      return days;
+    } finally {
+      await files.dispose();
+    }
+  }
+
   static Future<WhoopImportResult> _importResolvedCsvs(
     List<String> csvPaths, {
     required Set<String> rawDays,
@@ -327,17 +381,7 @@ class WhoopImporter {
         continue;
       }
       final header = rows.first;
-      final col = <String, int>{
-        for (var i = 0; i < header.length; i++) header[i].trim().toLowerCase(): i
-      };
-      for (final entry in col.entries.toList()) {
-        // French typography: a no-break space before '%' and a curly
-        // apostrophe would otherwise drop the column without a word.
-        final canonical = _frenchHeaders[entry.key
-            .replaceAll(RegExp('[  ]'), ' ')
-            .replaceAll('’', "'")];
-        if (canonical != null) col.putIfAbsent(canonical, () => entry.value);
-      }
+      final col = _columns(header);
       final kind = _classify(col);
       if (kind == _Kind.unknown) {
         headersSeen.add(header.take(6).join(', '));
@@ -360,13 +404,7 @@ class WhoopImporter {
         if (kind == _Kind.workout) {
           if (await _writeWorkout(row, deletedWorkouts)) workouts++;
         } else if (kind == _Kind.day) {
-          final extracted = _extractDayFields(row);
-          if (extracted == null) continue;
-          final (date, fields) = extracted;
-          final merged = pendingDays.putIfAbsent(date, () => {});
-          for (final e in fields.entries) {
-            merged.update(e.key, (old) => e.value ?? old, ifAbsent: () => e.value);
-          }
+          _addDay(pendingDays, row);
         }
       }
       } catch (e) {
@@ -422,7 +460,7 @@ class WhoopImporter {
 
   // ── per-row writers ──────────────────────────────────────────────────────────
 
-  // a blank/0/garbage cell is no reading, not a 0% night.
+  // Zero is valid for some sleep scores, never for oxygen saturation.
   static num? _pct(num? v, num lo) => v != null && v >= lo && v <= 100 ? v : null;
 
   /// Pure extraction: (date, raw field map) from one CSV row, or null when
@@ -461,12 +499,23 @@ class WhoopImporter {
     final off = zoneOffset(zone);
     final date = off == null ? localDateLabel(anchor) : _wallDateLabel(anchor, off);
 
-    num? n(List<String> names) => double.tryParse(get(names));
+    num? n(List<String> names) {
+      final v = double.tryParse(get(names));
+      return v != null && v.isFinite ? v : null;
+    }
+    num? minutes(String name, {required bool allowZero}) {
+      final value = n(['$name (min)', '$name (minutes)']);
+      return value != null && (allowZero ? value >= 0 : value > 0)
+          ? value : null;
+    }
+    final celsius = n(['skin temp (celsius)', 'skin temperature (celsius)']);
+    final fahrenheit = n(['skin temp (fahrenheit)', 'skin temperature (fahrenheit)']);
+    final strain = n(['day strain', 'strain']);
     return (date, {
-      'recovery': n(['recovery score %', 'recovery score']),
+      'recovery': _pct(n(['recovery score %', 'recovery score']), 0),
       'rhr': n(['resting heart rate (bpm)', 'resting heart rate']),
       'rmssd': n(['heart rate variability (ms)', 'heart rate variability (rmssd) (ms)']),
-      'strain': n(['day strain', 'strain']),
+      'strain': strain != null && strain >= 0 && strain <= 21 ? strain : null,
       // The cycle's 'Energy burned' is WHOOP's whole-day expenditure, resting
       // metabolism included. That is `calories_total` (TDEE) here, not
       // `calories` (active energy over the wake span): filed as active, Health
@@ -475,16 +524,20 @@ class WhoopImporter {
       'caloriesTotal': _kcal(get(_energyCols), row.header(_energyCols)),
       'resp': n(['respiratory rate (rpm)', 'respiratory rate']),
       'spo2': _pct(n(['blood oxygen %', 'blood oxygen']), 70),
+      'skinC': celsius ?? (fahrenheit == null ? null : (fahrenheit - 32) / 1.8),
       'asleepMin': n(['asleep duration (min)', 'asleep duration (minutes)']),
       'inBedMin': n(['in bed duration (min)', 'in bed duration (minutes)']),
       'lightMin': n(['light sleep duration (min)', 'light sleep duration (minutes)']),
       'deepMin': n(['deep (sws) duration (min)', 'deep sleep duration (min)', 'deep (sws) duration (minutes)']),
       'remMin': n(['rem duration (min)', 'rem duration (minutes)']),
       'awakeMin': n(['awake duration (min)', 'awake duration (minutes)']),
-      // Efficiency only. 'Sleep performance %' is hours slept against sleep
-      // need, a different number; _pick takes the first column that exists,
-      // so listing it here stored performance as efficiency.
-      'effPct': n(['sleep efficiency %']),
+      // These are independent measurements. Keep vendor scores separate
+      // from sleep accounting and from our own derived metric series.
+      'effPct': _pct(n(['sleep efficiency %']), 0),
+      'performancePct': _pct(n(['sleep performance %']), 0),
+      'consistencyPct': _pct(n(['sleep consistency %']), 0),
+      'needMin': minutes('sleep need', allowZero: false),
+      'debtMin': minutes('sleep debt', allowZero: true),
       'sleepOnset': parseExportTs(get(['sleep onset']), zone: zone),
       'sleepWake': parseExportTs(get(['wake onset']), zone: zone),
     });
@@ -513,6 +566,11 @@ class WhoopImporter {
     // a row with only a matching onset/wake (cycles csv) still gets the group
     final sameWindow = (f['sleepOnset'] == null || f['sleepOnset'] == onset) &&
         (f['sleepWake'] == null || f['sleepWake'] == wake);
+    // A second file can include just the sleep scores. Preserve prior scores
+    // alongside a new night only if both timestamps identify the same night.
+    final noNewSleep = !_sleepKeys.any((k) => f[k] != null);
+    final exactWindow = onset != null && wake != null &&
+        f['sleepOnset'] == onset && f['sleepWake'] == wake;
     final prior = <String, Object?>{
       'recovery': s['readiness'],
       'rhr': s['rhr'],
@@ -521,7 +579,14 @@ class WhoopImporter {
       'caloriesTotal': s['calories_total'],
       'resp': s['resp_rate'],
       'spo2': s['spo2'],
-      if (sameWindow && !_sleepKeys.any((k) => f[k] != null)) ...{
+      'skinC': s['whoop_skin_c'],
+      if (exactWindow || (sameWindow && noNewSleep)) ...{
+        'performancePct': s['whoop_performance_pct'],
+        'consistencyPct': s['whoop_consistency_pct'],
+        'needMin': s['whoop_need_min'],
+        'debtMin': s['whoop_debt_min'],
+      },
+      if (sameWindow && noNewSleep) ...{
         'asleepMin': s['tst_min'],
         'inBedMin': div(acct['in_bed_sec'], 60),
         'lightMin': s['light_min'],
@@ -637,6 +702,11 @@ class WhoopImporter {
         'resp_rate': resp,
         'calories_total': caloriesTotal,
         'spo2': spo2,
+        'whoop_skin_c': ?f['skinC'],
+        'whoop_performance_pct': ?f['performancePct'],
+        'whoop_consistency_pct': ?f['consistencyPct'],
+        'whoop_need_min': ?f['needMin'],
+        'whoop_debt_min': ?f['debtMin'],
         // no skin_temp_z: WHOOP exports absolute °C and every reader of that
         // key treats it as SDs off your own baseline (33 °C showed as +33 SD).
         'tst_min': asleepMin,

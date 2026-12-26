@@ -728,6 +728,8 @@ class LocalRepositoryImpl extends LocalRepository {
 
     return {
       'daily': daily,
+      if (overnightState == 'ready')
+        'whoop_export': ?_whoopExport(todayBundle, todayDay),
       'sleep': sleepBundle == null
           ? const {}
           : _sleepSummary(sleepBundle, needMin: _sleepNeedMin(cd)),
@@ -2010,11 +2012,29 @@ class LocalRepositoryImpl extends LocalRepository {
     };
   }
 
+  // Display-only snapshot. Never label a fallback day or locally derived
+  // scores as a WHOOP export. Do not put vendor sleep need into the coach.
+  Map<String, num>? _whoopExport(Map<String, dynamic>? b, String date) {
+    if (b == null || b['date'] != date || b['source'] != 'whoop_export') {
+      return null;
+    }
+    final s = _sub(b, 'scalars');
+    return {
+      for (final key in const [
+        'whoop_performance_pct', 'whoop_consistency_pct', 'whoop_need_min',
+        'whoop_debt_min', 'whoop_skin_c', 'spo2', 'readiness', 'strain',
+        'efficiency',
+      ])
+        if (s?[key] case final num v when v.isFinite) key: v,
+    };
+  }
+
   @override
   Future<Map<String, dynamic>> getDayOverview(String date) async {
     final b = await _bundleForDate(date);
     if (b == null) return const {};
     return {
+      'whoop_export': ?_whoopExport(b, date),
       'readiness': await _dayReadiness(b),
       'resting_hr': _scalar(b, 'rhr')?.round(),
     };

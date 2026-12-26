@@ -4,6 +4,10 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/db.dart';
+import 'package:openstrap_edge/data/local_repository_impl.dart';
+import 'package:openstrap_edge/rhythm/native.dart';
+import 'package:openstrap_edge/rhythm/compare.dart';
+import 'package:openstrap_edge/ui2/screens/home_screen.dart';
 import 'package:openstrap_edge/import/import_container.dart';
 import 'package:openstrap_edge/import/whoop_import.dart';
 import 'package:path/path.dart' as p;
@@ -76,7 +80,7 @@ File _exportZip(
   const zone = 'UTC+01:00';
   const cycle = '$onset,$cycleEnd,$zone';
   final sleeps = [
-    '$cycle,$onset,$wake,82,14.2,410,460,230,95,85,50,500,40,89.1,84,false',
+    '$cycle,$onset,$wake,76,14.2,410,460,230,95,85,50,500,40,89.1,84,false',
     for (final nap in napValues)
       '$cycle,2026-03-06 13:00:00,2026-03-06 13:30:00,'
           '10,13,30,30,25,0,5,0,500,40,100,84,$nap',
@@ -157,6 +161,25 @@ void main() {
       expect(payload['scalars'], containsPair('deep_min', 95));
       expect(payload['scalars'], containsPair('light_min', 230));
       expect(payload['scalars'], containsPair('efficiency', 89.1));
+      expect(payload['scalars'], containsPair('whoop_performance_pct', 76));
+      expect(payload['scalars'], containsPair('whoop_consistency_pct', 84));
+      expect(payload['scalars'], containsPair('whoop_need_min', 500));
+      expect(payload['scalars'], containsPair('whoop_debt_min', 40));
+      expect(payload['scalars'], containsPair('whoop_skin_c', 33));
+      expect(payload['scalars'], isNot(contains('skin_temp_z')));
+      // Go all the way from the ZIP to the iPhone dashboard. These three
+      // percentages are intentionally different (76%, 82%, 89.1%).
+      final repo = LocalRepositoryImpl(getProfileMap: () => {});
+      final home = await HomeData.loadForDay(repo, '2026-03-06');
+      final d = readingsOf(home, const DayExtras());
+      expect(d.scores.map((s) => s.number), ['76', '66', '12.3']);
+      expect(d.scores.map((s) => s.note), everyElement('WHOOP export'));
+      expect(d.sleep?.pct, 82);
+      expect(d.efficiency, closeTo(.891, .0001));
+      expect(d.consistency, 84);
+      expect(d.temperature, '33.0 °C');
+      expect(d.absoluteTemp, isTrue);
+      expect(d.measured, 5);
       final accounting = payload['sleep']['accounting']['value'];
       expect(accounting, containsPair('in_bed_sec', 460 * 60));
       expect(accounting, containsPair('wake_sec', 50 * 60));
@@ -179,6 +202,83 @@ void main() {
       expect(workout, containsPair('calories', 340));
     });
   }
+  test('comparison parser honors temperature units and drops invalid scores', () async {
+    final tmp = await Directory.systemTemp.createTemp('whoop_units');
+    addTearDown(() => tmp.delete(recursive: true));
+    final csv = File(p.join(tmp.path, 'physiological_cycles.csv'))
+      ..writeAsStringSync(
+        'Cycle start time,Cycle timezone,Wake onset,Recovery score %,Day Strain,'
+        'Skin temp (Fahrenheit),Sleep performance %,Sleep consistency %,'
+        'Sleep debt (min),Sleep need (min)\n'
+        '2026-03-05 23:00:00,UTC+01:00,2026-03-06 07:00:00,105,-2,91.4,NaN,0,0,-20\n');
+    final ref = (await WhoopImporter.readReferenceDays([csv.path]))['2026-03-06']!;
+    expect(ref['skinC'], closeTo(33, .001));
+    expect(ref['consistencyPct'], 0);
+    expect(ref['debtMin'], 0);
+    for (final key in ['performancePct', 'needMin', 'recovery', 'strain']) {
+      expect(ref[key], isNull);
+    }
+  });
+
+  test('comparison excludes imported rows and leaves band results intact', () async {
+    final tmp = await Directory.systemTemp.createTemp('whoop_compare');
+    LocalDb.dbName = p.join(tmp.path, 'test.db');
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(() async {
+      await LocalDb.close();
+      await tmp.delete(recursive: true);
+    });
+    final zip = _exportZip(tmp, _englishHeaders, napValues: ['true']);
+    final empty = await ScoreReport.read([zip.path], today: '2026-03-09');
+    expect(empty.pairedDays, 0);
+    expect(await LocalDb.dayResult('2026-03-06'), isNull);
+    await LocalDb.putDayResult(
+      dayId: '2026-03-06',
+      algoVersion: 1,
+      source: 'band',
+      payloadJson: '{"date":"2026-03-06"}',
+      windowJson: '{}',
+      series: const {'readiness': 66.1, 'strain': 12.5, 'tst_min': 410,
+        'sleep_need_min': 500, 'rhr': 52, 'efficiency': 87.3},
+    );
+    final imported = await WhoopImporter.importFiles([zip.path]);
+    expect(imported.skippedExistingDays, 1);
+    final before = await LocalDb.dayResult('2026-03-06');
+    final report = await ScoreReport.read([zip.path], today: '2026-03-09');
+    expect(report.referenceDays, 2);
+    expect(report.pairedDays, 1);
+    Difference diff(Measure m) => report.metrics.singleWhere((x) => x.measure == m);
+    expect(diff(Measure.recovery).matches, 1);
+    expect(diff(Measure.recovery).pairs, hasLength(1));
+    expect(diff(Measure.strain).meanDistance, closeTo(.2, .0001));
+    expect(diff(Measure.hrv).meanDistance, isNull);
+    expect(diff(Measure.sleep).pairs.single.local, 82);
+    expect(diff(Measure.sleep).pairs.single.reference, 76);
+    expect(diff(Measure.sleep).meanDistance, 6);
+    final untilToday = await ScoreReport.read([zip.path], today: '2026-03-06');
+    expect(untilToday.pairedDays, 0);
+    expect(await LocalDb.dayResult('2026-03-06'), before);
+  });
+
+  test('vendor sleep scores stay with the matching night', () {
+    final existing = <String, dynamic>{'payload_json': jsonEncode({
+      'source': 'whoop_export',
+      'sleep': {'window': {'value': {'onset_ms': 100000, 'offset_ms': 200000}}},
+      'scalars': {'whoop_performance_pct': 80, 'whoop_consistency_pct': 0, 'tst_min': 45},
+    })};
+    final exact = WhoopImporter.mergeWithPriorWhoopImport(
+        {'sleepOnset': 100, 'sleepWake': 200, 'asleepMin': 40}, existing);
+    expect(exact['performancePct'], 80);
+    expect(exact['consistencyPct'], 0);
+    final changed = WhoopImporter.mergeWithPriorWhoopImport(
+        {'sleepOnset': 105, 'sleepWake': 200, 'asleepMin': 40}, existing);
+    expect(changed['performancePct'], isNull);
+    final scoresOnly = WhoopImporter.mergeWithPriorWhoopImport(
+        {'sleepOnset': 100, 'sleepWake': 200, 'performancePct': 0}, existing);
+    expect(scoresOnly['performancePct'], 0);
+    expect(scoresOnly['asleepMin'], 45);
+  });
+
   test('an unread file is named by what was picked, not by its base name',
       () async {
     final tmp = await Directory.systemTemp.createTemp('whoop_import_unread');

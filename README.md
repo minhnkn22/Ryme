@@ -2,9 +2,11 @@
 
 Rhythm is a personal fork of [OpenStrap Edge](https://github.com/OpenStrap/edge/tree/f1bfd8dd88ab9babca7c787951ece4001fd91551), based on version 0.14.0+86. It runs on-device and is independent of WHOOP and OpenStrap. The app needs no WHOOP account or hosted backend for its own calculations. Actual data access depends on the band and its firmware.
 
-**Before cancelling anything**, export your WHOOP data and check the band. OpenStrap reports that some 5.0 firmware can connect but withhold readings, including reports about 50.43.1.0 and 50.43.2.0. [Check the compatibility notes](https://github.com/OpenStrap/edge#whoop-firmware-compatibility). A successful test during membership cannot establish what the device will send after membership expires. Rhythm cannot issue membership tokens or change the band's restrictions.
+[Read the WHOOP 5.0 firmware evidence and iPhone parity review](docs/rhythm/REVIEW.md). This build has no known way to load owner-written firmware on retail WHOOP hardware.
 
-<img src="docs/rhythm/dashboard.png" width="248" alt="Sample daily dashboard"> <img src="docs/rhythm/recovery.png" width="248" alt="Sample recovery breakdown">
+**Before cancelling anything**, export your WHOOP data and check the band. OpenStrap reports that some 5.0 firmware can connect but withhold readings, including reports about 50.43.1.0 and 50.43.2.0. Results for 50.44.1.0 are mixed. See [the report for this firmware](docs/rhythm/REVIEW.md). [Check the compatibility notes](https://github.com/OpenStrap/edge#whoop-firmware-compatibility). A successful test during membership cannot establish what the device will send after membership expires. Rhythm cannot issue membership tokens or change the band's restrictions.
+
+<img src="docs/rhythm/dashboard.png" width="248" alt="Sample daily dashboard"> <img src="docs/rhythm/recovery.png" width="248" alt="Sample recovery breakdown"> <img src="docs/rhythm/health.png" width="248" alt="Sample Health Monitor">
 
 These screenshots use fictional readings from the web demo. The iPhone entry point uses the local repository and never imports the demo.
 
@@ -13,7 +15,7 @@ These screenshots use fictional readings from the web demo. The iPhone entry poi
 1. If you want to check compatibility before building, the [upstream TestFlight listing](https://testflight.apple.com/join/2BVSwq65) is for unmodified OpenStrap. Availability varies. The fork has its own storage. Make a local backup before changing apps.
 2. Use one app at a time for Bluetooth. In Rhythm, pair your 5.0 through onboarding. Allow Bluetooth and complete any iOS pairing prompt. You can also import a WHOOP ZIP from Files. Keep that archive private.
 3. Tap the battery or watch at the top right of Home to open **Band check**. The page shows the connected band's firmware, the current heart rate and the last stored record time. Wear the band and check that the reading changes. A sample over 10 seconds old is withheld. Tap **Manage devices** for pairing and diagnostics.
-4. Pull down on Home. Confirm that the record time advances, leave the phone away from the band for a while, then reconnect and check that history fills in. Check a full night the following morning. If the endpoint stays stuck, do not rely on the app for continuous tracking.
+4. Tap **Sync and check history** or pull down on Home. Confirm that the record time advances, leave the phone away from the band for a while, then reconnect and check that history fills in. Check a full night the following morning. If the endpoint stays stuck, do not rely on the app for continuous tracking.
 5. New users can see blank scores while a baseline forms. This is different from a missing stream. Check the record time before interpreting a blank score.
 
 ## Build for iPhone
@@ -38,16 +40,22 @@ The default dark dashboard is in English. Tap the center date to jump to a recor
 
 The base app supports Apple Health, data backup and import, journal correlations and workouts. Optional coach integrations may transmit data or cost money if enabled. See [privacy details](PRIVACY.md) before enabling any integrations. Use a local model or leave Coach unconfigured if you want to avoid API charges. The new dashboard and band check add no network requests.
 
+### Compare real days
+
+From the dark Home screen tap the battery, then **Compare with WHOOP** in Band check. Choose a WHOOP data ZIP or daily CSVs. This read-only comparison runs on the phone. It pairs eight metrics by past date, excludes imported or unknown-source days from local results and shows equality at dashboard precision plus mean absolute differences. Tap a row to inspect dates. Overlapping measurements are required. A WHOOP export alone contains no independent Rhythm scores.
+
+To keep the historical values in the app, use the separate data import flow. Reimport the source archive for days imported before this update. The importer preserves locally measured days and labels imported scores on the Rhythm dials.
+
 ## How the scores work
 
 The app keeps the existing [protocol package](https://github.com/OpenStrap/protocol/tree/32b5604cba7295aecb643c2d1105d50f0f89b8a6) and [analytics package](https://github.com/OpenStrap/analytics/tree/4011a04b7d94e563f3143d8c5adf99896443f4e9) pinned by commit. The derivation pipeline in lib/compute/onehz_pipeline.dart uses local, versioned results. These estimates are not validated equivalents of WHOOP's proprietary scores.
 
 | Display | Meaning |
 | --- | --- |
-| Sleep | Time asleep divided by learned sleep need. The ring stops at one full turn. Without a target the number shows hours and minutes. WHOOP's [multi-factor Sleep Performance](https://support.whoop.com/s/article/WHOOP-Sleep?language=en_US) also considers consistency, efficiency and sleep stress. |
-| Recovery | OpenStrap's 0–100 readiness composite. Eligible inputs include log RMSSD, overnight resting heart rate, respiration and settled temperature. The pinned model requires a 14-night baseline per qualifying signal, at least two inputs and sufficient combined weight. Colors use OpenStrap's thresholds. |
+| Sleep | Imported days use exported Sleep Performance when supplied. Local scores show time asleep divided by learned sleep need. The ring stops at one full turn. Without a target the number shows hours and minutes. WHOOP's [multi-factor Sleep Performance](https://support.whoop.com/s/article/WHOOP-Sleep?language=en_US) also considers consistency, efficiency and sleep stress. |
+| Recovery | OpenStrap's 0–100 readiness composite. Eligible inputs include log RMSSD, overnight resting heart rate, respiration and settled temperature. The pinned model requires a 14-night baseline per qualifying signal, at least two inputs and sufficient combined weight. The Rhythm dial uses WHOOP’s published color bands. Upstream notifications and full analytics screens keep their original thresholds. |
 | Strain | Accumulated training impulse above quiet baseline, logarithmically mapped onto 0–21. It is not the sum of activity scores. |
-| Health monitor | Counts three measured vital signs. “Recorded” describes availability, not whether a reading is normal. |
+| Health monitor | Shows HRV, resting heart rate, respiration, blood oxygen percentage and skin temperature when available. The count describes coverage. A temperature change is labeled separately from an exported absolute reading. |
 | Stress monitor | Overnight Baevsky index score on a 0–100 scale. This is distinct from live stress. No reading is estimated from recovery. |
 
 The new screens cover the daily dashboard, three dial breakdowns, monitor summaries, day navigation and band check. Additional screens are inherited from OpenStrap. This does not include WHOOP's subscription services, social network, lab services or a matching Healthspan model. Wrist estimates are for fitness use only.

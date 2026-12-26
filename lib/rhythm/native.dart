@@ -12,6 +12,9 @@ import '../data/journal_fields.dart' show formatMinuteOfDay;
 import '../data/local_repository.dart';
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
+import '../state/units_controller.dart';
+import '../ui2/screens/health_screen.dart' show skinTempText;
+import '../ui2/trend.dart' show UsualRange;
 import '../ui2/activity/day_strain.dart';
 import '../ui2/activity/picker.dart';
 import '../ui2/live_hr.dart';
@@ -28,6 +31,7 @@ import '../ui2/screens/metric_detail.dart';
 import '../ui2/screens/readiness_detail.dart';
 import '../ui2/screens/sleep_detail.dart';
 import '../ui2/screens/workout_screen.dart';
+import 'compare.dart';
 import 'dashboard.dart';
 import 'day.dart';
 import 'face.dart';
@@ -36,7 +40,7 @@ class DayExtras {
   final List<Entry> entries;
   final DayGraph graph;
   final List<int>? zones;
-  final num? stress, efficiency;
+  final num? stress, efficiency, oxygen;
   final String? level;
   final bool failed;
   const DayExtras({
@@ -44,6 +48,7 @@ class DayExtras {
     this.graph = const DayGraph(),
     this.zones,
     this.stress,
+    this.oxygen,
     this.efficiency,
     this.level,
     this.failed = false,
@@ -64,8 +69,18 @@ class DayExtras {
       },
       l: l,
     )..sort((a, b) => b.at.compareTo(a.at));
-    final stress = (await repo.getDayStress(day))['stress'] as Map?;
-    final night = await repo.getDaySleepV2(day);
+    // Optional detail reads must not take down a successful timeline.
+    Future<T?> optional<T>(Future<T> Function() read) async {
+      try {
+        return await read();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final stress =
+        (await optional(() => repo.getDayStress(day)))?['stress'] as Map?;
+    final night = await optional(() => repo.getDaySleepV2(day));
     return DayExtras(
       entries: [
         for (final m in moments)
@@ -77,15 +92,35 @@ class DayExtras {
           ),
       ],
       graph: dayGraph(timeline),
-      zones: await repo.getDayZoneMinutes(day),
+      zones: await optional<List<int>?>(() => repo.getDayZoneMinutes(day)),
+      oxygen: (await measuredSpo2On(repo, day)).value,
       stress: stress?['score'] as num?,
       level: stress?['level'] as String?,
-      efficiency: night['efficiency'] as num?,
+      efficiency: night?['efficiency'] as num?,
     );
   });
 }
 
-DayReadings readingsOf(HomeData d, DayExtras extra) {
+Comparison? _comparison(num? value, Object? block, [int decimals = 0]) {
+  final range = UsualRange.fromBaseline(block);
+  if (value == null ||
+      !value.isFinite ||
+      range == null ||
+      !range.lo.isFinite ||
+      !range.hi.isFinite) {
+    return null;
+  }
+  return (
+    range: '${figure(range.lo, decimals)}–${figure(range.hi, decimals)}',
+    direction: value < range.lo
+        ? -1
+        : value > range.hi
+        ? 1
+        : 0,
+  );
+}
+
+DayReadings readingsOf(HomeData d, DayExtras extra, {UnitsController? units}) {
   final settled =
       d.heldOverNight == null &&
       !d.sleepProvisional &&
@@ -95,19 +130,42 @@ DayReadings readingsOf(HomeData d, DayExtras extra) {
       ? null
       : d.readiness.value;
   final left = d.readiness.needMoreNights;
+  final vendor = settled ? d.whoopExport : null;
+  final effPct = vendor?['efficiency'];
+  final skinC = vendor?['whoop_skin_c']?.toDouble();
+  final delta =
+      settled && !d.skinTempProvisional && d.skinTemp?['provisional'] != true
+      ? skinTempText(d.skinTemp, units: units)
+      : null;
+  final oxygen = vendor?['spo2'] ?? d.spo2.value ?? extra.oxygen;
+  final ranges = settled && !d.baselinesFailed ? d.baselines : null;
   return DayReadings(
+    performance: vendor?['whoop_performance_pct'],
+    consistency: vendor?['whoop_consistency_pct'],
+    sleepDebt: vendor?['whoop_debt_min'],
+    exportedRecovery: readiness != null && vendor?['readiness'] == readiness,
+    exportedStrain:
+        d.strain.value != null && vendor?['strain'] == d.strain.value,
+    oxygen: settled && oxygen != null && oxygen > 0 && oxygen <= 100
+        ? oxygen
+        : null,
+    temperature: skinC != null
+        ? '${figure(units?.tempValue(skinC) ?? skinC, 1)} ${units?.tempUnit ?? '°C'}'
+        : delta == null
+        ? null
+        : '${delta.value} ${delta.unit}',
+    absoluteTemp: skinC != null,
+    comparisons: [
+      _comparison(d.hrv.value, ranges?['hrv']),
+      _comparison(d.rhr.value, ranges?['resting_hr']),
+      _comparison(d.resp.value, ranges?['resp'], 1),
+    ],
     minutes: d.sleepMin.value,
-    need: d.sleepNeedMin.value,
+    need: vendor == null ? d.sleepNeedMin.value : vendor['whoop_need_min'],
     stages: d.sleepStages,
     recovery: readiness,
     provisional: d.recoveryState == 'provisional',
     sleepPending: d.sleepProvisional,
-    recoveryColor: switch (readinessBand(readiness).tier) {
-      3 || 2 => green,
-      1 => amber,
-      0 => red,
-      _ => subtle,
-    },
     recoveryReason: d.recoveryState == 'night_in_progress'
         ? 'Sleep is still in progress. Recovery will update after you wake.'
         : left != null
@@ -128,7 +186,9 @@ DayReadings readingsOf(HomeData d, DayExtras extra) {
     midnight: extra.graph.dayStart,
     stress: settled ? extra.stress : null,
     stressLevel: settled ? extra.level : null,
-    efficiency: settled && d.sleepMin.value != null ? extra.efficiency : null,
+    efficiency: settled && d.sleepMin.value != null
+        ? (effPct == null ? extra.efficiency : effPct / 100)
+        : null,
     zones: extra.zones,
     extraFailed: extra.failed,
   );
@@ -215,7 +275,7 @@ class _RhythmHomeState extends State<RhythmHome> {
       day,
     }.toList()..sort();
     final index = days.indexOf(day);
-    final d = readingsOf(widget.data, extra);
+    final d = readingsOf(widget.data, extra, units: unitsOf(c));
     final date = today
         ? 'Today'
         : DateFormat.MMMd().format(DateTime.parse(day));
@@ -294,7 +354,7 @@ class _Report extends StatelessWidget {
               const SizedBox(height: 18),
               if (health) ...[
                 if (today) ...[const LiveHrCard(), const SizedBox(height: 14)],
-                Metrics(d.vitals, footer: 'Overnight readings • $day'),
+                HealthMetrics(d, day),
                 const SizedBox(height: 18),
                 if (d.pulse.any((v) => v != null))
                   Panel(
@@ -382,6 +442,25 @@ int? recentBandHr(int? bpm, int? stamp, int now) {
   return bpm;
 }
 
+// A successful Bluetooth request can carry zero records. Only an advancing
+// stored timestamp establishes progress. It does not establish completeness.
+String historyObservation(
+  DateTime? before,
+  DateTime? after,
+  DateTime now, {
+  bool untrustedClock = false,
+}) {
+  if (untrustedClock || (after != null && after.isAfter(now))) {
+    return 'Record time is unreliable. Check the band clock in device diagnostics.';
+  }
+  if (after == null) return 'No dated record available yet.';
+  if (before != null && !after.isAfter(before)) {
+    return 'No newer record observed. The band may already be caught up. Try again after wearing it away from the phone.';
+  }
+  final stamp = DateFormat('MMM d, HH:mm:ss').format(after);
+  return 'Stored history advanced to $stamp. Check the timeline for gaps.';
+}
+
 class BandCheck extends StatefulWidget {
   const BandCheck({super.key});
   @override
@@ -390,6 +469,42 @@ class BandCheck extends StatefulWidget {
 
 class _BandCheckState extends State<BandCheck> {
   Timer? _clock;
+  bool _checking = false;
+  String? _observation;
+  String? _checkedBand;
+
+  Future<void> _checkHistory(AppState app, String address) async {
+    final before = app.lastRecordAt;
+    setState(() {
+      _checking = true;
+      _checkedBand = address;
+      _observation = null;
+    });
+    String result;
+    try {
+      // Same manual sync path and timeout as pull-to-refresh on Home.
+      await app.syncNow().timeout(const Duration(seconds: 90));
+      if (!mounted) return;
+      result = historyObservation(
+        before,
+        app.lastRecordAt,
+        DateTime.now(),
+        untrustedClock: app.bandRecordTimeUnknown,
+      );
+    } on TimeoutException {
+      result =
+          'Sync is taking longer than expected. Check Last record again shortly.';
+    } catch (_) {
+      result = 'Couldn’t finish the check. Reconnect and try again.';
+    }
+    if (mounted) {
+      setState(() {
+        _checking = false;
+        if (app.paired?.remoteId == address) _observation = result;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -463,9 +578,42 @@ class _BandCheckState extends State<BandCheck> {
               ]),
               const SizedBox(height: 14),
               Panel(
-                const Text(
-                  'Look for a changing heart rate while wearing the band. Pull down on Home to sync, then check that the last record advances and that your overnight data appears. A connection alone cannot confirm ongoing access.',
-                  style: body,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (version == '50.44.1.0') ...[
+                      const Text(
+                        '50.44.1.0  •  HISTORY UNVERIFIED',
+                        style: micro,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'One owner reported stalled history around the end of a trial. The cause is uncertain. Check live pulse and stored history separately.',
+                        style: body,
+                      ),
+                    ] else
+                      const Text(
+                        'Check for a changing live pulse and advancing stored records. A connection alone cannot confirm ongoing access.',
+                        style: body,
+                      ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: linked && !_checking
+                          ? () => _checkHistory(app, paired.remoteId)
+                          : null,
+                      icon: const Icon(LucideIcons.refreshCw),
+                      label: Text(
+                        _checking ? 'Checking…' : 'Sync and check history',
+                      ),
+                    ),
+                    if (linked &&
+                        _checkedBand == paired.remoteId &&
+                        _observation != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(_observation!, style: body),
+                      ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),
@@ -473,6 +621,11 @@ class _BandCheckState extends State<BandCheck> {
                 onPressed: () => go(context, const MyDevices()),
                 icon: const Icon(LucideIcons.watch),
                 label: const Text('Manage devices'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => go(context, const CompareScreen()),
+                icon: const Icon(Icons.compare_arrows),
+                label: const Text('Compare with WHOOP'),
               ),
               const SizedBox(height: 16),
               WhoopFirmwareWarning(bandFirmware: version),

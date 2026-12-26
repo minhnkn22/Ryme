@@ -1,0 +1,307 @@
+// Local validation only. Never import the comparison file or write its scores
+// to the engine, even when the file contains days the phone has never seen.
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../data/day_label.dart';
+import '../data/db.dart';
+import '../import/whoop_import.dart';
+import '../ui2/sleep_ring_model.dart';
+import 'day.dart' show ice;
+import 'face.dart';
+
+typedef MatchDay = ({String day, double local, double reference});
+
+enum Measure {
+  recovery('Recovery', 'readiness', 'recovery', 'pts'),
+  strain('Strain', 'strain', 'strain', 'pts', 1),
+  sleep('Sleep dial', 'tst_min', 'performancePct', 'pts'),
+  duration('Time asleep', 'tst_min', 'asleepMin', 'min'),
+  efficiency('Sleep efficiency', 'efficiency', 'effPct', 'pts'),
+  resting('Resting heart rate', 'rhr', 'rhr', 'bpm'),
+  hrv('Heart rate variability', 'rmssd', 'rmssd', 'ms'),
+  respiration('Respiratory rate', 'resp_rate', 'resp', '/min', 1);
+
+  const Measure(
+    this.label,
+    this.key,
+    this.column,
+    this.unit, [
+    this.digits = 0,
+  ]);
+  final String label, key, column, unit;
+  final int digits;
+}
+
+class Difference {
+  final Measure measure;
+  final List<MatchDay> pairs;
+  const Difference(this.measure, this.pairs);
+  int get matches => pairs.where((p) => p.local == p.reference).length;
+  double? get meanDistance => pairs.isEmpty
+      ? null
+      : pairs.fold<double>(0, (sum, p) => sum + (p.local - p.reference).abs()) /
+            pairs.length;
+}
+
+class ScoreReport {
+  final int referenceDays;
+  final List<Difference> metrics;
+  const ScoreReport(this.referenceDays, this.metrics);
+  int get pairedDays => {
+    for (final m in metrics)
+      for (final p in m.pairs) p.day,
+  }.length;
+
+  static Future<ScoreReport> read(List<String> paths, {String? today}) async {
+    final export = await WhoopImporter.readReferenceDays(paths);
+    final cutoff = today ?? todayLabel();
+    final days = export.keys.where((day) => day.compareTo(cutoff) < 0).toList()
+      ..sort((a, b) => b.compareTo(a));
+    if (days.isEmpty) return const ScoreReport(0, []);
+    final local = await LocalDb.withReadExecutor((db) async {
+      // Require positive provenance in addition to the imported-day mask.
+      // A missing source stamp must never count as independent evidence.
+      final measured = {
+        for (final row in await LocalDb.metricSeriesVersions(executor: db))
+          if (row['source'] == 'band') row['date'],
+      };
+      final data = <String, Map<String, num>>{};
+      for (final key in {
+        for (final m in Measure.values) m.key,
+        'sleep_need_min',
+      }) {
+        final rows = await LocalDb.metricSeries(
+          key,
+          from: days.last,
+          measuredOnly: true,
+          executor: db,
+        );
+        for (final row in rows) {
+          final date = row['date'] as String;
+          if (!measured.contains(date) || !export.containsKey(date)) continue;
+          final value = row['value'];
+          if (value is num && value.isFinite) (data[date] ??= {})[key] = value;
+        }
+      }
+      return data;
+    });
+    final metrics = <Difference>[];
+    for (final m in Measure.values) {
+      final pairs = <MatchDay>[];
+      for (final day in days) {
+        final reference = export[day]?[m.column];
+        final value = local[day]?[m.key];
+        if (reference is! num || !reference.isFinite || value == null) continue;
+        num dial = value;
+        if (m == Measure.sleep) {
+          final need = local[day]?['sleep_need_min'];
+          if (need == null || need.round() <= 0 || value < 0) continue;
+          // Use the actual local dial, never the reference file's sleep need.
+          dial = sleepRingModel(durationMin: value, needMin: need).pct;
+        }
+        double displayed(num n) => double.parse(n.toStringAsFixed(m.digits));
+        pairs.add((
+          day: day,
+          local: displayed(dial),
+          reference: displayed(reference),
+        ));
+      }
+      metrics.add(Difference(m, pairs));
+    }
+    return ScoreReport(days.length, metrics);
+  }
+}
+
+class CompareScreen extends StatefulWidget {
+  const CompareScreen({super.key});
+  @override
+  State<CompareScreen> createState() => _CompareScreenState();
+}
+
+class _CompareScreenState extends State<CompareScreen> {
+  bool busy = false;
+  ScoreReport? report;
+  String? message;
+  Future<void> _choose() async {
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      final pick = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withReadStream: false,
+      );
+      if (pick == null || !mounted) return;
+      final paths = pick.paths.whereType<String>().toList();
+      if (paths.isEmpty || paths.length != pick.files.length) {
+        throw const FormatException();
+      }
+      final result = await ScoreReport.read(paths);
+      if (!mounted) return;
+      setState(() => report = result);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          report = null;
+          message =
+              'Couldn’t read the comparison. Choose the original WHOOP ZIP or the daily CSV files from Files.';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) => Scaffold(
+    backgroundColor: sheet,
+    body: Container(
+      decoration: sky,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+          children: [
+            const Row(
+              children: [
+                BackButton(color: white),
+                Expanded(child: Text('Compare with WHOOP', style: title)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Choose your WHOOP data export to compare past dates with scores calculated on this phone. This check runs locally and leaves your history unchanged.',
+              style: body,
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: busy ? null : _choose,
+              icon: const Icon(Icons.folder_open),
+              label: Text(busy ? 'Comparing…' : 'Choose ZIP or CSV files'),
+            ),
+            const SizedBox(height: 16),
+            if (busy)
+              const LinearProgressIndicator()
+            else if (message != null)
+              Text(message!, style: body)
+            else if (report case final r?)
+              ComparisonResults(r),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class ComparisonResults extends StatelessWidget {
+  const ComparisonResults(this.report, {super.key});
+  final ScoreReport report;
+  @override
+  Widget build(BuildContext context) {
+    final n = report.pairedDays;
+    if (n == 0) {
+      return Panel(
+        Text(
+          report.referenceDays == 0
+              ? 'No past dates found. Choose a WHOOP export with physiological cycles or sleeps.'
+              : 'No matching readings. Record a full day with your band in Rhythm and choose an export covering that day. Today, imported results and days with unknown sources are excluded.',
+          style: body,
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('$n of ${report.referenceDays} past dates compared', style: title),
+        const SizedBox(height: 10),
+        const Text(
+          'Each row counts equal readings at display precision and gives the average absolute difference. Tap for individual dates. Today, missing values and imported days are excluded.',
+          style: body,
+        ),
+        const SizedBox(height: 12),
+        for (final metric in report.metrics) ...[
+          _Result(metric),
+          const SizedBox(height: 10),
+        ],
+        const Text(
+          'Dates follow the local morning in each export. Rhythm uses calendar days, so Strain windows may differ. The Sleep dial compares hours versus need with WHOOP Sleep Performance. A matching value cannot establish identical formulas.',
+          style: body,
+        ),
+      ],
+    );
+  }
+}
+
+class _Result extends StatelessWidget {
+  final Difference metric;
+  const _Result(this.metric);
+  @override
+  Widget build(BuildContext context) {
+    final m = metric.measure;
+    final pairs = metric.pairs;
+    final distance = metric.meanDistance;
+    return Panel(
+      ExpansionTile(
+        enabled: pairs.isNotEmpty,
+        iconColor: ice,
+        collapsedIconColor: subtle,
+        title: Text(m.label, style: title.copyWith(fontSize: 16)),
+        subtitle: Text(
+          distance == null
+              ? 'No paired readings'
+              : '${metric.matches}/${pairs.length} equal  •  ${distance.toStringAsFixed(m.digits + 1)} ${m.unit} apart',
+          style: body.copyWith(fontSize: 13, color: subtle),
+        ),
+        children: [
+          if (pairs.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+              child: Column(
+                children: [
+                  _line('Date', 'Rhythm', 'WHOOP', micro),
+                  // Keep long histories scrollable without building every row.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      primary: false,
+                      itemCount: pairs.length,
+                      itemBuilder: (context, i) {
+                        final p = pairs[i];
+                        return _line(
+                          p.day,
+                          p.local.toStringAsFixed(m.digits),
+                          p.reference.toStringAsFixed(m.digits),
+                          body.copyWith(fontSize: 13),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+      padding: EdgeInsets.zero,
+    );
+  }
+
+  Widget _line(String date, String local, String reference, TextStyle style) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          children: [
+            Expanded(flex: 3, child: Text(date, style: style)),
+            Expanded(
+              flex: 2,
+              child: Text(local, style: style, textAlign: TextAlign.end),
+            ),
+            Expanded(
+              flex: 2,
+              child: Text(reference, style: style, textAlign: TextAlign.end),
+            ),
+          ],
+        ),
+      );
+}

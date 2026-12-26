@@ -51,11 +51,14 @@ class _SampleState extends State<Sample> {
       need: 482,
       recovery: r,
       bedtime: '10:25 pm',
-      recoveryColor: r < 26
-          ? red
-          : r < 51
-          ? amber
-          : green,
+      oxygen: [98, 97, 99, 97, 98, 98, 98][offset],
+      temperature:
+          '${['+0.2', '−0.2', '+0.1', '+0.3', '−0.1', '+0.1', '+0.2'][offset]} °C',
+      comparisons: [
+        (range: '56–78', direction: [1, 0, 0, -1, 0, 1, 0][offset]),
+        (range: '49–56', direction: offset == 6 ? 1 : 0),
+        (range: '13.8–15.3', direction: 0),
+      ],
       strain: [14.2, 11.1, 15.7, 8.4, 13.1, 17.2, 10.5][offset],
       hrv: [81, 62, 70, 42, 61, 83, 78][offset],
       resting: 51 + offset,
@@ -143,6 +146,36 @@ class _SampleState extends State<Sample> {
       );
       return;
     }
+    if (dest == Destination.health) {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (c) => Scaffold(
+            body: Container(
+              decoration: sky,
+              child: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    const Row(
+                      children: [
+                        BackButton(color: white),
+                        Text('Health Monitor', style: title),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    HealthMetrics(d, label),
+                    const SizedBox(height: 18),
+                    Panel(PulsePlot(d.pulse, d.midnight)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     final (name, content) = switch (dest) {
       Destination.profile => (
         'Sample profile',
@@ -153,10 +186,6 @@ class _SampleState extends State<Sample> {
         'Sample band • 65% battery. Pairing, live heart rate and history sync require the iPhone app.',
       ),
       Destination.coach => ('Coach', d.summary),
-      Destination.health => (
-        'Health monitor',
-        'HRV  ${d.hrv} ms\nResting heart rate  ${d.resting} bpm\nRespiratory rate  ${figure(d.respiration, 1)} /min',
-      ),
       Destination.stress => (
         'Overnight stress',
         '${d.stress} / 100 • ${d.stressLevel}\nBased on the overnight distribution of beat intervals.',
@@ -277,11 +306,10 @@ class _SampleState extends State<Sample> {
                               ),
                             ),
                           const SizedBox(height: 20),
-                          Metrics(
-                            tab == 3
-                                ? d.vitals
-                                : d.scores[tab == 1 ? 0 : 2].stats,
-                          ),
+                          if (tab == 3)
+                            HealthMetrics(d, label)
+                          else
+                            Metrics(d.scores[tab == 1 ? 0 : 2].stats),
                           const SizedBox(height: 14),
                           Panel(
                             PulsePlot(d.pulse, d.midnight),

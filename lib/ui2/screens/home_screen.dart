@@ -2320,6 +2320,7 @@ class HomeData {
   final bool planPending;
   final String? name;
   final String? dayId;
+  final Map<String, num>? whoopExport;
   final Metric readiness;
   final Metric sleepMin, rhr, steps, calories, caloriesTotal;
 
@@ -2429,6 +2430,7 @@ class HomeData {
     this.failedRings = const {},
     this.name,
     this.dayId,
+    this.whoopExport,
     this.readiness = Metric.empty,
     this.sleepMin = Metric.empty,
     this.rhr = Metric.empty,
@@ -2471,6 +2473,7 @@ class HomeData {
   HomeData copyOrIllness(String? state, String? day, double? z) => HomeData(
         name: name,
         dayId: dayId,
+        whoopExport: whoopExport,
         readiness: readiness,
         sleepMin: sleepMin,
         rhr: rhr,
@@ -2546,6 +2549,7 @@ class HomeData {
       failedRings: Set.unmodifiable(failedRings),
       name: profile['name']?.toString(),
       dayId: date,
+      whoopExport: (overview['whoop_export'] as Map?)?.cast<String, num>(),
       readiness: readiness,
       absentDiag: absentDiag,
       rhr: metricOf(overview['resting_hr']),
@@ -2605,7 +2609,7 @@ class HomeData {
         absentDiag = await LocalDb.readinessAbsentDiag(date);
       }
       avg = await _sleepAverageOf(repo, date);
-      if (VitalsOnlyMode.instance.on) spo2 = await _spo2On(repo, date);
+      if (VitalsOnlyMode.instance.on) spo2 = await measuredSpo2On(repo, date);
       return assemble();
     });
   }
@@ -2644,7 +2648,7 @@ class HomeData {
     );
     final rmssd = (today['hrv'] as Map?)?['rmssd'] as num?;
     Map<String, dynamic>? absentDiag;
-    final spo2 = VitalsOnlyMode.instance.on ? await _spo2On(repo, todayDay) : Metric.empty;
+    final spo2 = VitalsOnlyMode.instance.on ? await measuredSpo2On(repo, todayDay) : Metric.empty;
     HomeData assemble() {
     final daily = today['daily'];
     final sleep = today['sleep'];
@@ -2741,6 +2745,7 @@ class HomeData {
         planPending: planPending,
         name: profile['name']?.toString(),
       dayId: (today['status'] as Map?)?['today_day']?.toString(),
+      whoopExport: (today['whoop_export'] as Map?)?.cast<String, num>(),
       heldOverNight: heldOver,
       illnessState: illness is Map ? illness['state']?.toString() : null,
       illnessDay: illness is Map ? illness['date']?.toString() : null,
@@ -2816,7 +2821,7 @@ Future<Map<String, dynamic>> _softRead(
 
 /// [day]'s measured SpO₂ %, off the `spo2` series (a device or an import that
 /// reads it), or empty. Never the WHOOP dip block, which is not a %.
-Future<Metric> _spo2On(LocalRepository repo, String day) async {
+Future<Metric> measuredSpo2On(LocalRepository repo, String day) async {
   final from = localDayStartSec(day);
   if (from == null) return Metric.empty;
   try {

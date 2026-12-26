@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/local_repository.dart';
 import 'package:openstrap_edge/models/metric.dart';
 import 'package:openstrap_edge/rhythm/native.dart';
+import 'package:openstrap_edge/rhythm/compare.dart';
 import 'package:openstrap_edge/rhythm/day.dart';
 import 'package:openstrap_edge/rhythm/face.dart';
 import 'package:openstrap_edge/rhythm/dashboard.dart';
@@ -31,7 +32,127 @@ class _Repo extends LocalRepository {
   Future<List<int>?> getDayZoneMinutes(String date) async => [5, 7, 9, 2, 1];
 }
 
+class _Partial extends _Repo {
+  _Partial(super.served);
+  @override
+  Future<Map<String, dynamic>> getDayStress(String date) async =>
+      throw StateError('stress unavailable');
+}
+
 void main() {
+  testWidgets('comparison shows real pairs and distinguishes missing scores', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 812);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: const Scaffold(
+          body: SingleChildScrollView(
+            child: ComparisonResults(
+              ScoreReport(2, [
+                Difference(Measure.recovery, [
+                  (day: '2026-03-06', local: 55, reference: 62),
+                ]),
+                Difference(Measure.strain, []),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('0/1 equal  •  7.0 pts apart'), findsOneWidget);
+    expect(find.text('No paired readings'), findsOneWidget);
+    await tester.tap(find.text('Recovery'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-03-06'), findsOneWidget);
+    expect(find.text('55'), findsOneWidget);
+    expect(find.text('62'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('Recovery ring uses the published cutoffs for the displayed number', () {
+    for (final (value, expected) in [
+      (0, red),
+      (33, red),
+      (34, amber),
+      (58, amber),
+      (66, amber),
+      (67, green),
+      (100, green),
+    ]) {
+      expect(DayReadings(recovery: value).scores[1].color, expected);
+    }
+  });
+  test(
+    'a missing optional stream leaves the timeline and zones intact',
+    () async {
+      final d = await DayExtras.read(
+        _Partial('2026-03-06'),
+        '2026-03-06',
+        null,
+      );
+      expect(d.stress, isNull);
+      expect(d.efficiency, .94);
+      expect(d.zones, [5, 7, 9, 2, 1]);
+      expect(d.graph.hr[1], 78);
+    },
+  );
+  test('show measured vitals with eligible ranges and separate skin units', () {
+    const home = HomeData(
+      hrv: Metric(value: 80),
+      rhr: Metric(value: 55),
+      resp: Metric(value: 14.5),
+      skinTemp: {'value': 0.45, 'dev_c': 0.2},
+      baselines: {
+        'hrv': {'baseline': 60, 'spread': 5, 'n_valid': 14},
+        'resting_hr': {'baseline': 60, 'spread': 5, 'n_valid': 13},
+        'resp': {'baseline': 14, 'spread': 1, 'n_valid': 15},
+      },
+    );
+    final d = readingsOf(home, const DayExtras(oxygen: 98));
+    expect(d.measured, 5);
+    expect(d.temperature, '+0.2 °C');
+    expect(d.comparisons.map((c) => c?.direction), [1, null, 0]);
+    expect(
+      readingsOf(const HomeData(), const DayExtras()).vitals.map((v) => v.$3),
+      everyElement('—'),
+    );
+    expect(
+      readingsOf(
+        const HomeData(skinTemp: {'provisional': true, 'value': 1.2}),
+        const DayExtras(oxygen: 101),
+      ).measured,
+      0,
+    );
+  });
+  test('a held night cannot donate export scores, oxygen or skin to today', () {
+    final d = readingsOf(
+      const HomeData(
+        heldOverNight: '2026-03-05',
+        whoopExport: {
+          'whoop_performance_pct': 76,
+          'whoop_skin_c': 33,
+          'spo2': 98,
+        },
+      ),
+      const DayExtras(oxygen: 98),
+    );
+    expect(d.measured, 0);
+    expect(d.scores.first.number, '—');
+    expect(d.scores.first.note, isNot('WHOOP export'));
+  });
+  test('zero Sleep Performance survives without a synthetic target', () {
+    final d = readingsOf(
+      const HomeData(whoopExport: {'whoop_performance_pct': 0}),
+      const DayExtras(),
+    );
+    expect(d.scores.first.number, '0');
+    expect(d.scores.first.fraction, 0);
+    expect(d.sleep, isNull);
+  });
   testWidgets(
     'dark native Home routes stored readings to the same dials as the preview',
     (tester) async {
