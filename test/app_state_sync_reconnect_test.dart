@@ -312,6 +312,10 @@ void main() {
       rig.engine.link = false; // dropped without the state edge
       sup(timers).fire();
       await rig.waitFor(() => rig.engine.count('connect') == 1);
+      // The sync queues its write after connecting. Wait for it before
+      // teardown closes SQLite, as in the other successful reconnect cases.
+      await _settledReconnect(rig);
+      await rig.jobQueued('derive_heavy');
       expect(_logged(rig, '[RECONNECT] supervisor: disconnected with no loop running — starting one.'), isTrue);
     }));
 

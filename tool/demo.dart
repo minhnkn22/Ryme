@@ -1,5 +1,9 @@
 // Entry point for tool/preview.sh only. This file is never imported by the app.
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'package:openstrap_edge/rhythm/band_model.dart';
+import 'package:openstrap_edge/rhythm/lab_view.dart';
+import 'package:openstrap_edge/rhythm/score_lab.dart';
 import 'package:openstrap_edge/data/day_label.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -83,7 +87,106 @@ class _SampleState extends State<Sample> {
     ];
   }
 
+  LabReport _sampleAgreement() {
+    final local = <String, BandDay>{};
+    final references = <String, Map<String, dynamic>>{};
+    final workouts = <ActivityLabel>[];
+    final today = dayLabelOf(now);
+    for (int i = 0; i < 70; i++) {
+      final day = dayLabelBefore(today, 70 - i)!;
+      final midnight = localDayStartSec(day)!;
+      final onset = midnight - 3600 + (math.sin(i) * 1200).round();
+      final wake = midnight + 24300;
+      final mins = ((wake - onset) / 60 * .92).roundToDouble();
+      final h = 60 + math.sin(.61 * i) * 11 + math.cos(i * .7) * 4;
+      final pulse = Uint8List.fromList(
+        List<int>.generate(
+          (localDayEndSec(day)! - midnight) ~/ 60,
+          (t) => t >= 650 && t < 690
+              ? 140 + i % 24
+              : t < 400
+              ? 53
+              : 76,
+        ),
+      );
+      local[day] = BandDay(
+        day: day,
+        source: 'sample',
+        pulse: pulse,
+        night: (start: onset, end: wake),
+        asleep: mins,
+        efficiency: 92,
+        rest: 53,
+        ceiling: 189,
+        need: 485,
+        nap: 0,
+        hrv: h,
+        weighted: h + 3 * math.sin(i),
+        recovery: 60 + 13 * math.sin(i * .61),
+        strain: 11 + i % 5.0,
+      );
+      references[day] = {
+        'rmssd': h + 2 * math.sin(i * 2),
+        'recovery': 60 + 26 * math.sin(.61 * i),
+        'performancePct': 82 + math.cos(i) * 6,
+        'sleepWake': wake,
+        'asleepMin': mins - 2,
+        'needMin': 489,
+        'effPct': 92,
+        'consistencyPct': 85 + math.sin(i) * 9,
+        'strain': 10 + i % 7,
+        'debtMin': 32,
+        'cycle start time': onset,
+        'cycle end time': midnight + 82800,
+      };
+      workouts.add((
+        start: midnight + 650 * 60,
+        end: midnight + 690 * 60,
+        strain: 10 + i % 6.0,
+      ));
+    }
+    return LabReport.evaluate(references, BandHistory(local), workouts, today);
+  }
+
   void tool(ToolPage page) {
+    if (page == ToolPage.compare) {
+      final lab = _sampleAgreement();
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            backgroundColor: sheet,
+            body: Container(
+              decoration: sky,
+              child: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 44),
+                  children: [
+                    const Row(
+                      children: [
+                        BackButton(color: white),
+                        Expanded(
+                          child: Text('Compare with WHOOP', style: title),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Panel(
+                      Text(
+                        'Fictional 70-day example. These numbers demonstrate the comparison, not measured accuracy. The iPhone app accepts your WHOOP ZIP or CSV files.',
+                        style: body,
+                      ),
+                    ),
+                    LabView(lab),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     open(switch (page) {
       ToolPage.sleep => Destination.sleep,
       ToolPage.activity => Destination.strain,

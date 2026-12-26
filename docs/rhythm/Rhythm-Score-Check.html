@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';form-action 'none';base-uri 'none'">
+<title>Rhythm • Score check</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#5ce8c3;--lines:#33454e;--sub:#b3c6cf;--panel:#19272e;--blue:#8fc7f9}
+body{margin:0;background:#0c151b linear-gradient(151deg,#1d313a,#0c151b 465px) no-repeat;color:#f8fafc;font:16px/1.53 system-ui,-apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:960px;margin:0 auto;padding:34px 24px 72px}
+header,.line,.actions,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px}
+header{padding-bottom:20px;border-bottom:1px solid var(--lines)}
+header strong{letter-spacing:.26em;font-weight:900;font-style:italic}header span{font-size:12px;color:var(--mint);letter-spacing:.1em;text-transform:uppercase;font-weight:700}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(32px,5vw,50px);line-height:1.12;letter-spacing:-.04em;margin:32px 0 14px}
+h2{font-size:22px;letter-spacing:-.03em} h3{font-size:17px} p{color:var(--sub);max-width:76ch;margin:8px 0 16px}
+strong,code,summary{color:#fff}code{font-size:.94em;overflow-wrap:anywhere}
+.panel,details{background:var(--panel);border:1px solid #31444d;border-radius:18px;padding:22px;margin:18px 0}
+.actions{justify-content:flex-start;gap:10px}
+button,select{cursor:pointer;min-height:44px;border:1px solid #4b6571;color:#e0edf3;background:#1e313a;padding:10px 16px;border-radius:11px;font:inherit;font-weight:650;font-size:14px}
+button:first-of-type{background:var(--mint);color:#09241f;border-color:transparent}
+button:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+small,.sub,footer{font-size:13px;color:var(--sub)}small{display:block;margin-top:12px}
+#status{margin-top:12px;color:#ffca94;font-weight:600}#status:empty{display:none}
+#scope{font-size:14px;color:var(--mint);font-weight:650}
+.line{margin:28px 0 10px}.line label{display:flex;gap:10px;align-items:center;color:var(--sub);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.grid>.panel{margin:0} .big{font-size:46px;letter-spacing:-.05em;line-height:1.25;color:var(--mint);font-weight:750;margin:4px 0}
+#sleep{color:var(--blue)}.big span{padding-left:5px;font-size:14px;color:var(--sub);letter-spacing:0;font-weight:500}
+.track{height:7px;border-radius:5px;background:#0b151b;overflow:hidden;margin:10px 0}
+.track div{height:100%;background:var(--mint)}
+#sleepBar{background:var(--blue)}
+#tbl{overflow-x:auto;margin-top:14px}table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:13px 9px;border-bottom:1px solid var(--lines);text-align:right;white-space:nowrap}
+th{font-size:12px;color:var(--sub)}th:first-child,td:first-child{text-align:left;padding-left:0}
+td:first-child{white-space:normal;min-width:172px}summary{font-weight:650;cursor:pointer}
+details[open] summary{margin-bottom:12px}details p:last-child{margin-bottom:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--sub)}
+textarea{border:1px solid var(--lines);border-radius:10px;padding:12px;width:100%;font:14px/1.5 system-ui;background:#101b21;resize:vertical;color:#e6edf3}
+[hidden]{display:none!important}
+@media(max-width:630px){main{padding:22px 15px 48px}.grid{grid-template-columns:1fr}.panel,details{padding:16px}h1{margin-top:24px}.line{gap:8px}.big{font-size:40px}.actions{gap:8px}button{padding:10px 12px}}
+@media(max-width:630px){
+#tbl table,#metrics{display:block}#tbl thead{display:none}
+#metrics tr{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--lines);padding:12px 0;gap:5px}
+#metrics td{border:none;padding:0;text-align:left}
+#metrics td:first-child{grid-column:1 / -1;color:var(--blue);font-weight:650}
+#metrics td[data-name]::before{content:attr(data-name);display:block;font-size:11px;color:var(--sub);font-weight:600}
+}
+</style>
+</head>
+<body>
+<main>
+<header><strong>RHYTHM</strong><span>Offline score check</span></header>
+<h1>How close are the formulas?</h1>
+<p>Compare two open estimates with the Sleep Performance and Recovery scores in your own WHOOP export. This first check uses WHOOP’s measurements. It cannot tell you how accurately the band and Rhythm will reproduce those measurements independently.</p>
+<section class="panel">
+<h2>Choose your cycle history</h2>
+<p>Unzip your WHOOP export and select <code>physiological_cycles.csv</code> with English column names. For 30 Recovery comparisons, aim for at least 60 complete cycles.</p>
+<div class="actions">
+<input hidden type="file" id="csv" accept=".csv,text/csv">
+<button id="choose">Choose CSV</button><button id="demo">Try sample data</button><button id="clear" hidden>Clear data</button>
+</div>
+<small>This file processes your data in this tab. No uploads, analytics, saved history or external resources.</small>
+<div role="alert" id="status"></div>
+</section>
+<noscript>Open this file in a browser with JavaScript enabled.</noscript>
+<section id="results" hidden>
+<div class="line"><h2>Agreement with WHOOP</h2><label>Show <select id="range"><option value="30">Latest 30 cycles</option><option value="90">Latest 90 cycles</option><option value="0">All cycles</option></select></label></div>
+<div id="scope"></div>
+<div class="grid">
+<article class="panel"><h3>Sleep Performance</h3><div class="big" id="sleep"></div><div id="sline"></div><div class="track"><div id="sleepBar"></div></div><small id="sinfo"></small></article>
+<article class="panel"><h3>Recovery with estimated sleep</h3><div class="big" id="recovery"></div><div id="rline"></div><div class="track"><div id="recBar"></div></div><small id="rinfo"></small></article>
+</div>
+<section class="panel">
+<h2>Where do the errors start?</h2>
+<p>Compare the first two rows to test whether a more detailed sleep formula helps. Compare the last two to see how sleep errors affect Recovery. Both models in each pair use exactly the same nights.</p>
+<div id="tbl" tabindex="0" aria-label="Scrollable comparison table">
+<table><thead><tr><th>Score and inputs</th><th>Nights</th><th>Mean miss</th><th>Bias</th><th>90th pct.</th><th>Exact</th></tr></thead><tbody id="metrics"></tbody></table>
+</div>
+<small>All errors are in percentage points. Mean miss averages absolute errors. Positive bias means the estimate runs high. The 90th percentile shows the error at or below which 90% of nights fall. Exact compares whole numbers.</small>
+<p id="notes"></p>
+</section>
+<details><summary>Inspect individual cycles</summary>
+<p>Newest first, by cycle start. A dash means an input or official comparison score is missing, or the prior HRV history is too short.</p>
+<div style="overflow:auto;max-height:380px" tabindex="0" aria-label="Scrollable cycle details"><table><thead><tr><th>Cycle start</th><th>WHOOP sleep</th><th>Est. sleep</th><th>WHOOP recovery</th><th>Est. recovery</th></tr></thead><tbody id="cycles"></tbody></table></div></details>
+<details><summary>View aggregate results without dates</summary><p>Review these numbers before sharing. They omit dates, individual scores and measurements.</p><textarea id="summary" readonly rows="7" aria-label="Aggregate results"></textarea></details>
+</section>
+<details><summary>What this check measures</summary>
+<p><strong>Sleep.</strong> The simple comparison is time asleep divided by need, capped at 100%. The candidate adds a nonlinear response to sleep duration, regularity and efficiency. Both use WHOOP’s reported need. The candidate has no high sleep stress term. The simple comparison is a reference only, since Rhythm computes its own inputs.</p>
+<p><strong>Recovery.</strong> The model compares log HRV with medians over the previous 7 and 30 cycles and measures its variability. The first Recovery row uses official Sleep Performance. The second substitutes the sleep estimate. Both still use WHOOP’s HRV and consistency. Color agreement uses red up to 33, yellow from 34 to 66, and green from 67.</p>
+<p><strong>Handling gaps.</strong> This check requires 30 previous exported cycles with valid HRV, and excludes absent or zero consistency instead of assigning a typical value. It orders cycles by start time and skips rows with unusable timestamps or duplicate starts. Missing rows in the export cannot be reconstructed. The selected range affects reporting only. Earlier rows remain available as history. Inputs use the published coefficients without fitting to your file.</p>
+<p><strong>Strain.</strong> The summary CSV lacks a continuous heart rate trace and detailed muscular load. A credible evaluation needs independently recorded heart rate and workout data over the same cycles.</p>
+<p>This analysis measures agreement with a consumer fitness score. It does not validate clinical accuracy or predict future performance.</p>
+</details>
+<details><summary>Formula sources and license</summary>
+<p>Adapted from majcheradam/whoop-formulas on GitHub, formulas.py and constants.json. The authors also credit LeonardSEO/wearable5.0. These are independent approximations.</p>
+<pre>MIT License
+Copyright (c) 2026 majcheradam
+Copyright (c) 2026 LeonardSEO
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+</details>
+<footer>Independent analysis tool • No WHOOP affiliation • Version 1</footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const headers=['Cycle start time','Heart rate variability (ms)','Recovery score %','Sleep performance %','Sleep consistency %','Sleep efficiency %','Asleep duration (min)','Sleep need (min)'];
+function parseText(s){
+  s=s.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  const first=s.trimStart().split('\n',1)[0];
+  const sep=[',',';','\t'].sort((a,b)=>first.split(b).length-first.split(a).length)[0];
+  const rows=[]; let cells=[],field='',quoted=false;
+  for(let i=0;i<=s.length;i++){
+    const c=i===s.length?'\n':s[i];
+    if(quoted) {
+      if(c!=='"')field+=c;
+      else if(s[i+1]==='"'){field+='"';i++}
+      else quoted=false;
+    } else if(c==='"'&&!field)quoted=true;
+    else if(c===sep || c==='\n'){
+      cells.push(field.trim());field='';
+      if(cells.length>500)throw Error('Too many columns. Choose the English cycle summary CSV.');
+      if(c==='\n'){
+        if(cells.some(Boolean)) rows.push(cells);
+        cells=[];
+        if(rows.length>25000)throw Error('This file has too many rows for a cycle summary.');
+      }
+    } else field+=c;
+  }
+  if(quoted)throw Error('This CSV has an unfinished quoted field. Try a fresh export.');
+  const names=(rows.shift()||[]).map(x=>x.toLowerCase().replace(/\s+/g,' '));
+  const index=headers.map(h=>names.indexOf(h.toLowerCase()));
+  if(index.some(i=>i<0))throw Error('Use the English physiological_cycles.csv. Missing fields include '+headers.filter((h,j)=>index[j]<0).slice(0,3).join(', ')+'.');
+  if(index.some(i=>names.lastIndexOf(names[i])!==i))throw Error('Column names are repeated. Choose an unedited export.');
+  const zone=names.indexOf('cycle timezone');
+  const clean=[],seen=new Set(),dups=new Set();
+  function n(x,max=100){
+    const v=(x||'').replace(/\s*%$/,'').replace(',','.');
+    if(!/^\d+(\.\d+)?$/.test(v))return null;
+    return +v<=max?+v:null;
+  }
+  for(const row of rows){
+    if(row.length!==names.length)continue;
+    const [when,h,r,sp,c,e,a,need]=index.map(i=>row[i]);
+    const stamp=when.match(/^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::(\d\d)(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/);
+    if(!stamp) continue;
+    const off=stamp[4] || (row[zone]||'').replace(/^(GMT|UTC)/i,'').trim() || 'Z';
+    const local=stamp[1]+'T'+stamp[2]+':'+(stamp[3]||'00');
+    const t=Date.parse(local+off);
+    if(!Number.isFinite(t) || new Date(local+'Z').toISOString().slice(0,19)!==local)continue;
+    if(seen.has(t)){dups.add(t);continue}
+    seen.add(t);
+    clean.push({t,when:local.slice(0,16).replace('T',' '),hrv:n(h,1000),rec:n(r),sleep:n(sp),cons:n(c),eff:n(e),asleep:n(a,1440),need:n(need,1440)});
+  }
+  const unique=clean.filter(x=>!dups.has(x.t)).sort((x,y)=>x.t-y.t);
+  if(!unique.length)throw Error('No unique cycle start times found. Choose the original English CSV from your export.');
+  return {list:unique, skipped:rows.length-unique.length};
+}
+const median = xs => {const a=[...xs].sort((x,y)=>x-y), i=a.length>>1;return a.length%2?a[i]:(a[i-1]+a[i])/2};
+const mean = a => a.reduce((x,y)=>x+y,0)/a.length;
+function estimateSleep(f){
+  if(!(f.need>0 && f.asleep!=null && f.cons>0 && f.eff!=null))return null;
+  const share=Math.min(f.asleep/f.need,1);
+  const v=70.963977/(1+Math.exp(-8.351301*(share-.448588)))+.191134*f.cons+.373415*f.eff-33.75389;
+  return Math.min(100,Math.max(0,v));
+}
+function estimateRecovery(f,sleep,prior){
+  if(sleep==null || !(f.cons>0 && f.hrv>0) || prior.length!==30 || !prior.every(h=>h>0))return null;
+  const logs=prior.map(h=>Math.log(h)), m=mean(logs);
+  const variability=Math.max(.001, Math.sqrt(logs.reduce((total,v)=>total+(v-m)**2,0)/29));
+  const a=Math.log(f.hrv)-median(logs.slice(-7)), b=Math.log(f.hrv)-median(logs), p=(sleep-75)/10;
+  const z=.630701+2.959245*a+5.13287*a*a+3.871758*b*b+.512569*b/variability
+    -1.217057*Math.max(0,b-a)-.62106*Math.log(variability/.15)+.196624*p
+    +.197666*Math.min(p+1,0)-.119744*(f.cons-60)/20;
+  return 100/(1+Math.exp(-z));
+}
+function score(data){
+  return data.map((f,i)=>{
+    const prior=data.slice(Math.max(i-30,0),i).map(x=>x.hrv);
+    const est=estimateSleep(f);
+    const ok=est!=null&&f.sleep!=null;
+    const ready=ok&&f.rec!=null;
+    return {when:f.when, sleep:f.sleep, rec:f.rec, est:ok?est:null,
+      simple:ok?Math.min(f.asleep/f.need,1)*100:null,
+      recOfficial:ready?estimateRecovery(f,f.sleep,prior):null,
+      recEst:ready?estimateRecovery(f,est,prior):null};
+  });
+}
+const zone = v => Math.round(v)<34?'red':Math.round(v)<67?'yellow':'green';
+const pct = (n,t) => t?Math.round(100*n/t)+'%':'—';
+const fixed = n => n==null?'—':n.toFixed(1);
+const rint = n => n==null?'—':Math.round(n);
+function stats(rows,key,ref){
+  const pairs=rows.filter(x=>x[key]!=null && x[ref]!=null);
+  const n=pairs.length;
+  if(!n)return {n:0};
+  const err=pairs.map(x=>x[key]-x[ref]);
+  const abs=err.map(Math.abs).sort((x,y)=>x-y);
+  return {n,mae:mean(abs),bias:mean(err),p90:abs[Math.ceil(.9*n)-1],
+    exact:pairs.filter(x=>rint(x[key])===rint(x[ref])).length,
+    within:abs.filter(x=>x<=3).length,
+    same:pairs.filter(x=>zone(x[key])===zone(x[ref])).length,
+    reverse:pairs.filter(x=>[zone(x[key]),zone(x[ref])].sort().join('')==='greenred').length};
+}
+const keys=[['Time asleep ÷ need','simple','sleep'],['Sleep model','est','sleep'],['Recovery · official sleep','recOfficial','rec'],['Recovery · estimated sleep','recEst','rec']];
+function pushRow(id,values){
+  const row=$(id).insertRow();
+  values.forEach((value,j)=>{
+    const cell=row.insertCell();
+    cell.textContent=value;
+    if(id==='metrics' && j)cell.dataset.name=['','Nights','Miss','Bias','P90','Exact'][j];
+  });
+}
+let run=null,seq=0;
+function reset(){
+  ++seq;run=null;
+  for(const id of ['metrics','cycles','scope','notes','status','sleep','recovery','sline','rline','sinfo','rinfo'])$(id).replaceChildren();
+  $('summary').value='';$('csv').value='';
+  $('results').hidden=$('clear').hidden=true;
+  for(const d of document.querySelectorAll('details'))d.open=false;
+}
+function show(){
+  if(!run)return;
+  const rows=run.rows.slice(-Number($('range').value));
+  const n=rows.length;
+  const statsList=keys.map(([name,k,r])=>stats(rows,k,r));
+  $('metrics').replaceChildren();$('cycles').replaceChildren();
+  const mode=run.demo?'SAMPLE • FICTIONAL DATA':'LOCAL CSV • WHOOP INPUTS';
+  $('scope').textContent=mode+'  /  '+n+' of '+run.rows.length+' cycles'+(run.skipped?'  /  '+run.skipped+' malformed or duplicate rows excluded':'');
+  const summary=[mode+' • published coefficients • '+n+' selected cycles'];
+  for(const [i,m] of statsList.entries()){
+    const label=keys[i][0];
+    pushRow('metrics',[label,m.n,fixed(m.mae),m.bias>0?'+'+fixed(m.bias):fixed(m.bias),fixed(m.p90),pct(m.exact,m.n)]);
+    summary.push(label+' • '+m.n+' pairs • '+(m.n?'MAE '+fixed(m.mae)+' / bias '+fixed(m.bias)+' / p90 '+fixed(m.p90)+' / exact '+pct(m.exact,m.n):'insufficient data'));
+  }
+  for(const [id,line,info,bar,m] of [['sleep','sline','sinfo','sleepBar',statsList[1]],['recovery','rline','rinfo','recBar',statsList[3]]]){
+    $(id).textContent=fixed(m.mae);
+    const unit=document.createElement('span');unit.textContent='  points mean miss';$(id).append(unit);
+    const sleep=id==='sleep';
+    const hits=sleep?m.within:m.same;
+    $(bar).style.width=(m.n?100*hits/m.n:0)+'%';
+    $(line).textContent=m.n?pct(hits,m.n)+(sleep?' within 3 points':' same color as WHOOP'):'No eligible pairs';
+    $(info).textContent=m.n?m.n+' of '+n+' cycles scored. '+(sleep?'90% missed by at most '+fixed(m.p90)+' points.':m.reverse+' red ↔ green reversals.'):
+      sleep?'Check sleep duration, need, consistency and efficiency.':'Each estimate needs 30 earlier cycles with HRV, plus valid sleep inputs, HRV and official scores.';
+  }
+  const r=statsList[3];
+  if(r.n)summary.push('Recovery color agreement '+pct(r.same,r.n)+' • '+r.reverse+' red/green reversals');
+  $('summary').value=summary.join('\n');
+  $('notes').textContent=run.demo?'These fictional values demonstrate the report only. Choose a CSV to evaluate your own history.':
+    r.n<30?'Fewer than 30 Recovery comparisons. Treat these results as preliminary.':'These estimates still depend on WHOOP’s processed measurements. The next test is to use Rhythm’s readings on the same nights.';
+  for(const x of [...rows].reverse())pushRow('cycles',[x.when,rint(x.sleep),rint(x.est),rint(x.rec),rint(x.recEst)]);
+  $('clear').hidden=$('results').hidden=false;
+}
+function start(text,demo){
+  const {list,skipped}=parseText(text);
+  run={rows:score(list),demo,skipped};show();
+}
+$('demo').onclick=()=>{
+  reset();
+  const lines=[headers.join(',')];
+  for(let i=0;i<82;i++){
+    const wave=Math.sin(i*.57),hrv=Math.round(60+wave*8+Math.sin(i*2.1)*5);
+    const when=new Date(Date.UTC(2025,0,1+i,22,30)).toISOString();
+    lines.push([when,hrv,Math.round(60+wave*22+Math.sin(i*2.1)*14),Math.round(79+9*wave),73+i%18,89+i%8,Math.round(376+56*wave),480].join(','));
+  }
+  start(lines.join('\n'),true);
+};
+$('range').onchange=show;
+$('clear').onclick=reset;
+$('choose').onclick=()=>$('csv').click();
+$('csv').onchange=async()=>{
+  const file=$('csv').files[0];if(!file)return;
+  reset();const token=seq;
+  try {
+    if(file.size>10000000||!/\.csv$/i.test(file.name))throw Error('Select the unzipped physiological_cycles.csv file under 10 MB.');
+    const csv=await file.text();
+    if(seq!==token)return;
+    start(csv,false);
+  } catch(e){if(seq===token){reset();$('status').textContent=e.message;}}
+};
+window.addEventListener('pagehide',reset);
+</script>
+</body>
+</html>

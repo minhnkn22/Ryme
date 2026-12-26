@@ -319,8 +319,9 @@ class WhoopImporter {
 
   /// Read reference values without writing snapshots, workouts or preferences.
   static Future<Map<String, Map<String, dynamic>>> readReferenceDays(
-    List<String> paths,
-  ) async {
+    List<String> paths, {
+    List<({int start, int end, double strain})>? activities,
+  }) async {
     final files = await resolveImportCsvPaths(paths, flavor: 'WHOOP');
     try {
       final days = <String, Map<String, dynamic>>{};
@@ -328,9 +329,73 @@ class WhoopImporter {
         final rows = await _readCsv(path);
         if (rows.isEmpty) continue;
         final col = _columns(rows.first);
-        if (_classify(col) != _Kind.day) continue;
+        final kind = _classify(col);
+        if (kind == _Kind.workout && activities != null) {
+          for (final values in rows.skip(1)) {
+            if (values.isEmpty) continue;
+            final r = _Row(col, values);
+            final zone = r.get(_zoneCols);
+            final start = parseExportTs(
+              r.get(['workout start time', 'start time']),
+              zone: zone,
+            );
+            final end = parseExportTs(
+              r.get(['workout end time', 'end time']),
+              zone: zone,
+            );
+            final strain = double.tryParse(
+              r.get(['activity strain', 'strain']),
+            );
+            if (start != null &&
+                end != null &&
+                end > start &&
+                strain != null &&
+                strain.isFinite &&
+                strain >= 0 &&
+                strain <= 21) {
+              activities.add((start: start, end: end, strain: strain));
+            }
+          }
+        }
+        if (kind != _Kind.day) continue;
         for (final row in rows.skip(1)) {
-          if (row.isNotEmpty) _addDay(days, _Row(col, row));
+          if (row.isEmpty) continue;
+          final item = _Row(col, row);
+          final fields = _extractDayFields(item);
+          if (fields == null) continue;
+          final (date, values) = fields;
+          final current = days.putIfAbsent(date, () => {});
+          for (final e in values.entries) {
+            if (e.value != null &&
+                current[e.key] != null &&
+                current[e.key] != e.value &&
+                const {
+                  'recovery',
+                  'strain',
+                  'sleepWake',
+                  'sleepOnset',
+                  'performancePct',
+                  'rmssd',
+                }.contains(e.key)) {
+              current['ambiguous'] = true;
+            }
+            current.update(
+              e.key,
+              (old) => e.value ?? old,
+              ifAbsent: () => e.value,
+            );
+          }
+          for (final key in ['cycle start time', 'cycle end time']) {
+            final stamp = parseExportTs(
+              item.get([key]),
+              zone: item.get(_zoneCols),
+            );
+            if (stamp == null) continue;
+            if (current[key] != null && current[key] != stamp) {
+              current['ambiguous'] = true;
+            }
+            current[key] = stamp;
+          }
         }
       }
       return days;

@@ -4,6 +4,10 @@
 
 **Comparison and optional calibration.** Files you select in Compare with WHOOP are processed locally. This comparison leaves the health history untouched. Enabling personal estimates saves the correction for each eligible dial, its last comparison date and the analytics version in app preferences. To clear these preferences, open More → Compare with WHOOP → Remove personal calibration. The separate data import feature saves historical values.
 
+**Open scoring models.** Local measurements, workout times and your selected export are compared on the device. Rhythm retains the switch state, analytics and model versions, and any fitted coefficients and cutoff dates you choose to apply in app preferences. Turning the switch off pauses these models without deleting them. Use More → Compare with WHOOP → Clear fitted models to delete the saved fits. When open scoring is on, the simpler personal calibration is paused.
+
+**Review summary.** This optional view lists aggregate error statistics for checks with at least five pairs. It excludes individual observations, dates, filenames, identifiers and fitted coefficients. Treat it as private. Copy summary writes this text to the system clipboard, which may sync to your other devices. These comparison features make no network requests.
+
 **Community.** The private leaderboard keeps manually entered friend names and scorecards in memory. Copy my scorecard puts the displayed date, metric and value on the system clipboard. The operating system may sync the clipboard with your other devices. You choose where to paste or share it. Rhythm does not upload the leaderboard or look up contacts.
 
 **Stress Monitor.** Live beat intervals used by this view stay in a rolling memory buffer and are cleared when the view stops. Recorded windows are calculated on demand from beat intervals already stored by the app. These additions make no network requests.

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dart analyze \
-  lib/rhythm \
+  lib/rhythm lib/import/whoop_import.dart lib/main.dart \
   lib/compute/stress_windows.dart \
   lib/compute/derivation_engine.dart \
   lib/state/app_state.dart \
@@ -14,9 +14,11 @@ dart analyze \
   lib/app.dart \
   tool/demo.dart \
   test/rhythm_test.dart \
+  test/rhythm_open_models_test.dart \
   test/rhythm_parity_test.dart \
   test/band_firmware_display_test.dart
 flutter --no-version-check test --no-pub -j 3 --reporter expanded \
+  test/rhythm_open_models_test.dart \
   test/rhythm_parity_test.dart \
   test/rhythm_test.dart \
   test/gen5_decoded_onehz_persistence_test.dart \

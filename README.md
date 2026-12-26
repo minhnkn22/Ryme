@@ -42,13 +42,25 @@ The base app supports Apple Health, data backup and import, journal correlations
 
 ### Compare real days
 
-From the dark Home screen tap the battery, then **Compare with WHOOP** in Band check. Choose a WHOOP data ZIP or daily CSVs. This read-only comparison runs on the phone. It pairs eight metrics by past date, excludes imported or unknown-source days from local results and shows equality at dashboard precision plus mean absolute differences. Tap a row to inspect dates. Overlapping measurements are required. A WHOOP export alone contains no independent Rhythm scores.
+Go to **More → Compare with WHOOP** or open **Band check** from the Home battery icon and tap **Compare with WHOOP**. Choose a WHOOP data ZIP or daily CSVs. This read-only comparison runs on the phone. It pairs eight metrics by past date, excludes imported or unknown-source days from local results and shows equality at dashboard precision plus mean absolute differences. Tap a row to inspect dates. Overlapping measurements are required. A WHOOP export alone contains no independent Rhythm scores.
 
-**Optional personal estimates** require at least 28 distinct usable past dates per dial. Rhythm tests a median correction on later dates excluded from fitting. It only offers an adjustment if the average absolute difference falls by more than 10%, at least two thirds of those dates improve and the worst miss does not increase. Review the error before and after. Tap **Use personal estimates** to enable it, or **Remove personal calibration** to go back. The change affects later local dashboard values only. Strain adjusts after the day ends. The detail shows the original score. The history chart, scorecards, Coach, exports, notifications and training targets continue using the original values. Performance on future nights may differ.
+**Score agreement** has three views.
+
+- **Band scores** compares local predictions against the export. For each dial, tap to see the error on the same dates for the original and open models. Check how often Recovery falls in the same color band and look for red-to-green reversals.
+- **Export formulas** tests published formulas using WHOOP’s own processed inputs. No local history is needed. The standalone [offline checker](docs/rhythm/Rhythm-Score-Check.html) also runs this check for an English physiological_cycles.csv. Open the downloaded HTML locally in a browser with JavaScript enabled.
+- **Diagnostics** compares sleep schedule, sleep need, HRV weighting and cardiovascular effort. Include workouts.csv alongside the daily files or select the original ZIP to compare workouts on WHOOP’s time intervals.
+
+**Review summary** previews aggregate errors. It omits dates and individual scores. Nothing goes on the clipboard until you tap **Copy summary**.
+
+**Open scoring models** is off by default. It works without an export. Enable it for labeled alternative estimates on Home as history becomes available. Sleep uses four nights and a prior target. Recovery needs 30 prior HRV readings. Strain needs 28 resting heart rates, adequate minute-level coverage and a completed sleep-to-sleep cycle. Missing inputs leave the original dial in place. Today's live Strain and all saved values keep the standard calculations.
+
+**Apply validated models** appears for a dial only if at least 90 independently scored dates are available and the personal fit passes a chronological test. A fit affects dates after its evaluation period. Use **Clear fitted models** to delete fits or switch off **Open scoring models** to pause them. See the [validation method and limitations](docs/rhythm/REVIEW.md#how-the-open-models-are-tested).
+
+**Optional personal estimates** are a simpler option when open scoring is off. They require at least 28 distinct usable past dates per dial. Rhythm tests a median correction on later dates excluded from fitting. It only offers an adjustment if the average absolute difference falls by more than 10%, at least two thirds of those dates improve and the worst miss does not increase. Review the error before and after. Tap **Use personal estimates** to enable it, or **Remove personal calibration** to go back. The change affects later local dashboard values only. Strain adjusts after the day ends. The detail shows the original score. The history chart, scorecards, Coach, exports, notifications and training targets continue using the original values. Performance on future nights may differ.
 
 To keep the historical values in the app, use the separate data import flow. Reimport the source archive for days imported before this update. The importer preserves locally measured days and labels imported scores on the Rhythm dials.
 
-## How the scores work
+## How the standard scores work
 
 The app keeps the existing [protocol package](https://github.com/OpenStrap/protocol/tree/32b5604cba7295aecb643c2d1105d50f0f89b8a6) and [analytics package](https://github.com/OpenStrap/analytics/tree/4011a04b7d94e563f3143d8c5adf99896443f4e9) pinned by commit. The derivation pipeline in lib/compute/onehz_pipeline.dart uses local, versioned results. These estimates are not validated equivalents of WHOOP's proprietary scores.
 
@@ -71,12 +83,13 @@ bash tool/preview.sh
 python3 -m http.server 3000 --directory build/rhythm_demo/build/web
 ```
 
-For the synthetic 5.0 storage and scoring comparison on Linux, use the following command. The default SQLite worker crashed on the Cloud runner during fixture ingestion for both generations. The 5.0 comparison passed using the single-isolate driver against the unchanged UTC fixture. The test harness also logged unavailable automatic nap logging. It explicitly confirms its test nap. This check does not establish real-device sync, automatic nap logging or agreement with WHOOP.
+For the Linux checks below, the single-isolate SQLite driver is opt-in. It avoids an intermittent crash in the Cloud runner’s SQLite worker during the database migration test and the synthetic record replay. It changes neither the app driver nor the expected outputs. The 5.0 replay matched the unchanged UTC fixture. The test harness also logged unavailable automatic nap logging. It explicitly confirms its test nap. This check does not establish real-device sync, automatic nap logging or agreement with WHOOP.
 
 ```sh
+TZ=UTC RHYTHM_SQLITE_INLINE=1 bash tool/verify_rhythm.sh
 TZ=UTC RHYTHM_SQLITE_INLINE=1 flutter test --timeout 12m test/whoop_freeze_golden_test.dart --plain-name 'gen5 freeze'
 ```
 
-The demo runs in a separate package containing only presentation files and a synthetic week. Journal notes live in memory until reload. Native-only controls show explanations. For upstream developer notes see [UPSTREAM.md](UPSTREAM.md). Upstream documentation, support links, download badges and release automation refer to the original project.
+The demo runs in a separate package with a fictional week and a 70-day example under More → Compare with WHOOP. It cannot connect to a band or read exports. Journal notes live in memory until reload. Native-only controls show explanations. For upstream developer notes see [UPSTREAM.md](UPSTREAM.md). Upstream documentation, support links, download badges and release automation refer to the original project.
 
 Rhythm changes are licensed under the [GNU AGPL v3](LICENSE). See [NOTICE](NOTICE), [NOTICE.md](NOTICE.md) and [TRADEMARKS.md](TRADEMARKS.md). Preserve notices and provide corresponding source when distributing as required by the license.

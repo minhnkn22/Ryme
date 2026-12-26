@@ -117,6 +117,9 @@ class DayReadings {
   final List<TrendDay> week;
   final Map<String, NightTiming> nights;
   final Map<String, double> shifts;
+  final Map<String, double> openScores;
+  final Set<String> fittedScores;
+  final double? openTarget, openConsistency, openCoverage;
   final bool extraFailed;
   final SleepStageMin? stages;
   const DayReadings({
@@ -139,6 +142,11 @@ class DayReadings {
     this.week = const [],
     this.nights = const {},
     this.shifts = const {},
+    this.openScores = const {},
+    this.fittedScores = const {},
+    this.openTarget,
+    this.openConsistency,
+    this.openCoverage,
     this.strengthMin,
     this.recentStress,
     this.stages,
@@ -203,6 +211,7 @@ class DayReadings {
   String get heading {
     if (provisional || sleepPending) return 'Syncing your night';
     if (recovery == null) return 'Building your baseline';
+    if (openScores.containsKey('strain')) return 'Your cycle';
     if (target != null && strain != null && strain! >= target!) {
       return 'Strain target reached';
     }
@@ -221,6 +230,10 @@ class DayReadings {
         ? ''
         : ' You slept ${hours(minutes)}${sleep == null ? '' : ' of your ${hours(need)} sleep need'}.';
     final recoveryLabel = scores[1].number;
+    if (openScores.containsKey('strain') ||
+        openScores.containsKey('recovery')) {
+      return 'Recovery ${scores[1].number}%. ${strain == null ? '' : 'Strain ${scores[2].number}. '}${rest.trim()}';
+    }
     if (target == null) return 'Your recovery is $recoveryLabel%.$rest';
     if (strain != null && strain! >= target!) {
       return 'Your day strain is ${figure(strain, 1)}, meeting your target of ${figure(target, 1)}.$rest';
@@ -230,6 +243,64 @@ class DayReadings {
 
   List<Score> get scores => [for (final score in _baseScores) _adjust(score)];
   Score _adjust(Score s) {
+    final key = s.route.name;
+    final open = openScores[key];
+    final limitForDial = s.route == Destination.strain ? 21.0 : 100.0;
+    if (open != null &&
+        open.isFinite &&
+        open >= 0 &&
+        open <= limitForDial &&
+        !exported(s.route) &&
+        !provisional &&
+        !sleepPending &&
+        s.note.isEmpty &&
+        s.fraction != null) {
+      final isFit = fittedScores.contains(key);
+      final explanation = switch (s.route) {
+        Destination.sleep =>
+          'Uses time asleep, the prior evening’s target, four-night schedule overlap and sleep efficiency. High sleep stress is not directly modeled.',
+        Destination.recovery =>
+          'Uses nightly HRV relative to your previous 7 and 30 nights, HRV variability, estimated sleep and schedule overlap.',
+        _ =>
+          'Uses logged minute heart rates from one main sleep onset to the next and a 28-night resting HR baseline. This is a cardiovascular estimate. The target and heart rate zones below are from the original model.',
+      };
+      return (
+        label: s.label,
+        detail: s.route == Destination.sleep
+            ? 'Sleep performance estimate'
+            : s.detail,
+        number: figure(open, s.route == Destination.strain ? 1 : 0),
+        unit: s.unit,
+        fraction: open / limitForDial,
+        color: s.route == Destination.recovery ? recoveryTint(open) : s.color,
+        note: isFit ? 'Fitted model' : 'Open model',
+        route: s.route,
+        stats: [
+          ...s.stats,
+          if (s.route == Destination.sleep && openTarget != null)
+            (LucideIcons.history, 'Prior evening need', hours(openTarget)),
+          if (s.route == Destination.sleep && openConsistency != null)
+            (
+              LucideIcons.calendarDays,
+              'Schedule overlap',
+              '${figure(openConsistency)}%',
+            ),
+          if (s.route == Destination.strain && openCoverage != null)
+            (
+              LucideIcons.activity,
+              'Minutes covered',
+              '${figure(100 * openCoverage!)}%',
+            ),
+          (
+            LucideIcons.chartNoAxesCombined,
+            'Original score',
+            '${s.number}${s.unit}',
+          ),
+        ],
+        explanation:
+            '${isFit ? 'Personal correction applied. ' : ''}$explanation Saved charts show the original readings.',
+      );
+    }
     final shift = shifts[s.route.name];
     final raw = double.tryParse(s.number);
     final strainDial = s.route == Destination.strain;

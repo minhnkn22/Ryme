@@ -41,6 +41,9 @@ import '../ui2/screens/calm_breathing.dart' show CalmBreathing;
 import '../ui2/app_shell.dart' show ShellDomain;
 import 'compare.dart';
 import 'calibration.dart';
+import 'model_reader.dart';
+import 'model_settings.dart';
+import 'band_model.dart';
 import 'dashboard.dart';
 import 'day.dart';
 import 'face.dart';
@@ -262,6 +265,9 @@ DayReadings readingsOf(
   DayExtras extra, {
   UnitsController? units,
   Map<String, double> shifts = const {},
+  Projection? projection,
+  ModelSettings settings = const ModelSettings(),
+  bool today = false,
 }) {
   final settled =
       d.heldOverNight == null &&
@@ -281,8 +287,17 @@ DayReadings readingsOf(
       : null;
   final oxygen = vendor?['spo2'] ?? d.spo2.value ?? extra.oxygen;
   final ranges = settled && !d.baselinesFailed ? d.baselines : null;
+  final model =
+      settled && vendor == null && projection != null && !d.hrvProvisional
+      ? settings.project(projection, today: today)
+      : null;
   return DayReadings(
-    shifts: settled && vendor == null ? shifts : const {},
+    shifts: settled && vendor == null && !settings.enabled ? shifts : const {},
+    openScores: model?.values ?? const {},
+    fittedScores: model?.corrected ?? const {},
+    openTarget: projection?.target,
+    openConsistency: projection?.consistency,
+    openCoverage: projection?.cycle?.coverage,
     week: extra.week,
     nights: settled ? extra.nights : const {},
     strengthMin: extra.strengthMin,
@@ -365,6 +380,8 @@ class RhythmHome extends StatefulWidget {
 
 class _RhythmHomeState extends State<RhythmHome> {
   DayExtras extra = const DayExtras();
+  Projection? projection;
+  ModelSettings settings = ModelSettings.load();
   bool openingSession = false;
 
   Future<void> openSession(Map row) async {
@@ -397,7 +414,12 @@ class _RhythmHomeState extends State<RhythmHome> {
   }
 
   void _refreshScores() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      settings = ModelSettings.load();
+      projection = null;
+    });
+    _refresh();
   }
 
   @override
@@ -409,7 +431,10 @@ class _RhythmHomeState extends State<RhythmHome> {
   @override
   void didUpdateWidget(RhythmHome old) {
     super.didUpdateWidget(old);
-    if (old.day != widget.day) extra = const DayExtras();
+    if (old.day != widget.day) {
+      extra = const DayExtras();
+      projection = null;
+    }
     if (old.data != widget.data ||
         old.day != widget.day ||
         old.loading != widget.loading) {
@@ -431,7 +456,22 @@ class _RhythmHomeState extends State<RhythmHome> {
     } catch (_) {
       result = const DayExtras(failed: true);
     }
-    if (mounted && token == generation) setState(() => extra = result);
+    if (!mounted || token != generation) return;
+    setState(() => extra = result);
+    if (!settings.enabled || repo is! LocalRepositoryImpl) return;
+    final day = widget.day;
+    Projection? next;
+    try {
+      final data = await readBandHistory(
+        day,
+        day,
+        cancelled: () => !mounted || token != generation,
+      );
+      next = data.forDay(day);
+    } catch (_) {
+      next = null;
+    }
+    if (mounted && token == generation) setState(() => projection = next);
   }
 
   Future<void> _pick(List<String> days) async {
@@ -461,6 +501,9 @@ class _RhythmHomeState extends State<RhythmHome> {
       extra,
       units: unitsOf(c),
       shifts: PersonalDials.forDay(day, today: today),
+      projection: projection?.day == day ? projection : null,
+      settings: settings,
+      today: today,
     );
     final date = today
         ? 'Today'

@@ -22,6 +22,8 @@
 // Runs the REAL LocalDb over sqflite_ffi, so the DDL, the migration ladder and
 // the read paths are the shipping ones.
 
+import 'dart:io' show Platform;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -118,7 +120,11 @@ void main() {
 
   setUpAll(() async {
     sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // The same opt-in Linux driver as the synthetic Gen 5 replay. Keep
+    // the migration, assertions and normal worker path unchanged.
+    databaseFactory = Platform.environment['RHYTHM_SQLITE_INLINE'] == '1'
+        ? databaseFactoryFfiNoIsolate
+        : databaseFactoryFfi;
   });
 
   tearDownAll(() async {
