@@ -1,9 +1,12 @@
 // Entry point for tool/preview.sh only. This file is never imported by the app.
 import 'dart:math' as math;
+import 'package:openstrap_edge/data/day_label.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:openstrap_edge/rhythm/dashboard.dart';
 import 'package:openstrap_edge/rhythm/day.dart';
+import 'package:openstrap_edge/rhythm/hubs.dart';
+import 'package:openstrap_edge/rhythm/stress.dart';
 import 'package:openstrap_edge/rhythm/face.dart';
 import 'package:openstrap_edge/ui2/sleep_ring_model.dart';
 
@@ -43,6 +46,55 @@ class _SampleState extends State<Sample> {
   String get label => offset == 0
       ? 'Today'
       : MaterialLocalizations.of(context).formatShortMonthDay(date);
+  List<TrendDay> get days => [
+    for (int i = 6; i >= 0; i--)
+      (
+        day: dayLabelOf(DateTime(now.year, now.month, now.day - i)),
+        recovery: [85, 58, 73, 22, 64, 87, 77][i],
+        sleep: [443, 391, 422, 307, 396, 456, 432][i],
+        strain: [14.2, 11.1, 15.7, 8.4, 13.1, 17.2, 10.5][i],
+      ),
+  ];
+  List<StressPoint> readings(int index) {
+    final base =
+        DateTime(now.year, now.month, now.day - index).millisecondsSinceEpoch ~/
+        1000;
+    return [
+      for (int i = 1; i <= (index == 0 ? 194 : 287); i++)
+        if (i < 111 || i > 117)
+          (
+            at: base + i * 300,
+            score: double.parse(
+              ((i < 77
+                          ? 0.65
+                          : i < 89
+                          ? 1.05
+                          : 1.6) +
+                      .22 * math.sin(i * .24) +
+                      .09 * math.sin(i) +
+                      (i > 90 && i < 99
+                          ? 1.1
+                          : i > 154 && i < 170
+                          ? 0.7
+                          : 0))
+                  .toStringAsFixed(1),
+            ),
+          ),
+    ];
+  }
+
+  void tool(ToolPage page) {
+    open(switch (page) {
+      ToolPage.sleep => Destination.sleep,
+      ToolPage.activity => Destination.strain,
+      ToolPage.alarm => Destination.alarm,
+      ToolPage.breath => Destination.stress,
+      ToolPage.journal || ToolPage.insights => Destination.journal,
+      ToolPage.device || ToolPage.compare => Destination.device,
+      _ => Destination.profile,
+    });
+  }
+
   DayReadings get sample {
     final r = [85, 58, 73, 22, 64, 87, 77][offset];
     final random = math.Random(120 + offset);
@@ -50,6 +102,31 @@ class _SampleState extends State<Sample> {
       minutes: [443, 391, 422, 307, 396, 456, 432][offset],
       need: 482,
       recovery: r,
+      week: days.take(7 - offset).toList(),
+      nights: {
+        for (int i = offset; i <= 6; i++)
+          days[6 - i].day: (
+            onset:
+                DateTime(
+                  now.year,
+                  now.month,
+                  now.day - i,
+                  0,
+                  [-76, -30, -48, 51, -38, -90, -69][i],
+                ).millisecondsSinceEpoch ~/
+                1000,
+            wake:
+                DateTime(
+                  now.year,
+                  now.month,
+                  now.day - i,
+                  6,
+                  27,
+                ).millisecondsSinceEpoch ~/
+                1000,
+          ),
+      },
+      recentStress: readings(offset).last,
       bedtime: '10:25 pm',
       oxygen: [98, 97, 99, 97, 98, 98, 98][offset],
       temperature:
@@ -69,19 +146,25 @@ class _SampleState extends State<Sample> {
       stress: 32 + offset * 4,
       stressLevel: offset < 3 ? 'Low' : 'Moderate',
       zones: [30, 21, 14, 19, 4],
-      stages: SleepStageMin(deep: 87 - offset, rem: 112 - offset * 3),
+      stages: SleepStageMin(
+        deep: 87 - offset,
+        rem: 112 - offset * 3,
+        light: days[6 - offset].sleep!.toInt() - 199 + offset * 4,
+      ),
       efficiency: .96 - .02 * offset,
       entries: [
         (
           icon: LucideIcons.footprints,
           name: 'Running',
           sleep: false,
+          session: {'type': 'Running', 'strain': 10.6},
           time: '7:32 am – 8:15 am',
         ),
         (
           icon: LucideIcons.moon,
           name: 'Sleep',
           sleep: true,
+          session: null,
           time:
               '${['10:44', '11:30', '11:12', '12:51', '11:22', '10:30', '10:51'][offset]} ${offset == 3 ? 'am' : 'pm'} – 6:27 am',
         ),
@@ -122,6 +205,40 @@ class _SampleState extends State<Sample> {
 
   void open(Destination dest) {
     final d = sample;
+    if (dest == Destination.stress) {
+      int index = offset;
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => StatefulBuilder(
+            builder: (c, refresh) => StressView(
+              date: index == 0 ? 'Today' : days[6 - index].day,
+              points: readings(index),
+              overnight: 32 + index * 4,
+              previous: index < 6 ? () => refresh(() => index++) : null,
+              next: index > 0 ? () => refresh(() => index--) : null,
+              status: 'Sample data  •  5-minute intervals',
+              breathe: () => showDialog<void>(
+                context: c,
+                builder: (_) => AlertDialog(
+                  title: const Text('Guided breathing'),
+                  content: const Text(
+                    'The iPhone app offers paced breathing sessions with your band.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(c),
+                      child: const Text('Done'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (dest == Destination.journal) {
       showModalBottomSheet<void>(
         context: context,
@@ -186,10 +303,6 @@ class _SampleState extends State<Sample> {
         'Sample band • 65% battery. Pairing, live heart rate and history sync require the iPhone app.',
       ),
       Destination.coach => ('Coach', d.summary),
-      Destination.stress => (
-        'Overnight stress',
-        '${d.stress} / 100 • ${d.stressLevel}\nBased on the overnight distribution of beat intervals.',
-      ),
       Destination.plan => (
         'Daily outlook',
         '${d.summary}\n\nSuggested bedtime  ${d.bedtime}',
@@ -258,65 +371,52 @@ class _SampleState extends State<Sample> {
                 ),
               ),
               Expanded(
-                child: tab == 0
-                    ? Dashboard(
-                        date: label,
-                        today: offset == 0,
-                        data: d,
-                        calendar: pick,
-                        open: open,
-                        previous: offset == 6
-                            ? null
-                            : () => setState(() => offset++),
-                        next: offset == 0
-                            ? null
-                            : () => setState(() => offset--),
-                        avatar: GestureDetector(
-                          onTap: () => open(Destination.profile),
-                          child: const CircleAvatar(
-                            radius: 19,
-                            backgroundColor: Color(0xff4b606f),
-                            child: Text('JR', style: micro),
-                          ),
+                child: IndexedStack(
+                  index: tab,
+                  children: [
+                    Dashboard(
+                      date: label,
+                      today: offset == 0,
+                      data: d,
+                      calendar: pick,
+                      open: open,
+                      previous: offset == 6
+                          ? null
+                          : () => setState(() => offset++),
+                      next: offset == 0 ? null : () => setState(() => offset--),
+                      avatar: GestureDetector(
+                        onTap: () => open(Destination.profile),
+                        child: const CircleAvatar(
+                          radius: 19,
+                          backgroundColor: Color(0xff4b606f),
+                          child: Text('JR', style: micro),
                         ),
-                        device: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('65% ', style: body),
-                            Icon(LucideIcons.batteryMedium, color: mint),
-                          ],
-                        ),
-                      )
-                    : ListView(
-                        padding: const EdgeInsets.all(16),
+                      ),
+                      device: const Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            ['', 'Sleep', 'Activity', 'Health'][tab],
-                            style: title,
-                          ),
-                          const SizedBox(height: 24),
-                          if (tab != 3)
-                            Center(
-                              child: SizedBox(
-                                width: 225,
-                                child: Dial(
-                                  d.scores[tab == 1 ? 0 : 2],
-                                  big: true,
-                                ),
-                              ),
-                            ),
-                          const SizedBox(height: 20),
-                          if (tab == 3)
-                            HealthMetrics(d, label)
-                          else
-                            Metrics(d.scores[tab == 1 ? 0 : 2].stats),
-                          const SizedBox(height: 14),
-                          Panel(
-                            PulsePlot(d.pulse, d.midnight),
-                            tap: () => open(Destination.timeline),
-                          ),
+                          Text('65% ', style: body),
+                          Icon(LucideIcons.batteryMedium, color: mint),
                         ],
                       ),
+                    ),
+                    ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        const Text('Health', style: title),
+                        const SizedBox(height: 20),
+                        HealthMetrics(d, label),
+                        const SizedBox(height: 14),
+                        Panel(
+                          PulsePlot(d.pulse, d.midnight),
+                          tap: () => open(Destination.timeline),
+                        ),
+                      ],
+                    ),
+                    CirclePage(days, demo: true),
+                    MorePage(tool),
+                  ],
+                ),
               ),
             ],
           ),

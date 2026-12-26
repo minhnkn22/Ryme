@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=build/rhythm_demo
-mkdir -p "$out/lib/rhythm" "$out/lib/ui2" "$out/web" "$out/assets/fonts"
-cp lib/rhythm/{day,face,dashboard}.dart "$out/lib/rhythm/"
+mkdir -p "$out/lib/data" "$out/lib/rhythm" "$out/lib/ui2" "$out/web" "$out/assets/fonts"
+cp lib/rhythm/{day,face,dashboard,stress,hubs}.dart "$out/lib/rhythm/"
+cp lib/data/day_label.dart "$out/lib/data/"
 cp lib/ui2/sleep_ring_model.dart "$out/lib/ui2/"
 cp -R assets/fonts/Manrope "$out/assets/fonts/"
 sed "s|package:openstrap_edge/||g" tool/demo.dart > "$out/lib/main.dart"

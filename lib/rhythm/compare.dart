@@ -10,7 +10,8 @@ import '../ui2/sleep_ring_model.dart';
 import 'day.dart' show ice;
 import 'face.dart';
 
-typedef MatchDay = ({String day, double local, double reference});
+import 'calibration.dart';
+export 'calibration.dart' show MatchDay;
 
 enum Measure {
   recovery('Recovery', 'readiness', 'recovery', 'pts'),
@@ -48,6 +49,22 @@ class ScoreReport {
   final int referenceDays;
   final List<Difference> metrics;
   const ScoreReport(this.referenceDays, this.metrics);
+  Map<Measure, Calibration> get proposals {
+    final out = <Measure, Calibration>{};
+    for (final m in metrics) {
+      if (!const {
+        Measure.sleep,
+        Measure.recovery,
+        Measure.strain,
+      }.contains(m.measure)) {
+        continue;
+      }
+      final fit = Calibration.fit(m.pairs, strain: m.measure == Measure.strain);
+      if (fit != null) out[m.measure] = fit;
+    }
+    return out;
+  }
+
   int get pairedDays => {
     for (final m in metrics)
       for (final p in m.pairs) p.day,
@@ -123,6 +140,29 @@ class _CompareScreenState extends State<CompareScreen> {
   bool busy = false;
   ScoreReport? report;
   String? message;
+  Future<void> _enable(Map<Measure, Calibration> fits) async {
+    final success = await PersonalDials.save({
+      for (final e in fits.entries) e.key.name: e.value,
+    });
+    if (!mounted) return;
+    if (success) {
+      setState(() {
+        report = null;
+      });
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? fits.isEmpty
+                    ? 'Personal calibration removed.'
+                    : 'Personal calibration enabled.'
+              : 'Couldn’t save the preference.',
+        ),
+      ),
+    );
+  }
+
   Future<void> _choose() async {
     setState(() {
       busy = true;
@@ -181,12 +221,57 @@ class _CompareScreenState extends State<CompareScreen> {
               label: Text(busy ? 'Comparing…' : 'Choose ZIP or CSV files'),
             ),
             const SizedBox(height: 16),
+            if (PersonalDials.enabled)
+              OutlinedButton(
+                onPressed: busy ? null : () => _enable({}),
+                child: const Text('Remove personal calibration'),
+              ),
             if (busy)
               const LinearProgressIndicator()
             else if (message != null)
               Text(message!, style: body)
             else if (report case final r?)
               ComparisonResults(r),
+            if (!busy && report != null && report!.pairedDays > 0) ...[
+              const SizedBox(height: 24),
+              const Text('Personal calibration', style: title),
+              const SizedBox(height: 10),
+              const Text(
+                'A correction needs at least 28 paired dates per dial. We test it on later dates that were left out of training. Only corrections that reduce average error by over 10% and help at least two thirds of those dates without increasing the worst miss are offered.',
+                style: body,
+              ),
+              if (report!.proposals.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text(
+                    'No correction qualifies for this export.',
+                    style: body,
+                  ),
+                )
+              else ...[
+                for (final e in report!.proposals.entries)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(e.key.label, style: body),
+                    subtitle: Text(
+                      'Mean error over ${e.value.validationDays} test dates',
+                      style: body.copyWith(fontSize: 12, color: subtle),
+                    ),
+                    trailing: Text(
+                      '${e.value.before.toStringAsFixed(1)} → ${e.value.after.toStringAsFixed(1)}',
+                      style: body,
+                    ),
+                  ),
+                const Text(
+                  'Apply only to later dates on this phone. Strain adjusts on completed days. The underlying scores and training targets stay unchanged. This replaces any previous calibration.',
+                  style: body,
+                ),
+                FilledButton(
+                  onPressed: () => _enable(report!.proposals),
+                  child: const Text('Use personal estimates'),
+                ),
+              ],
+            ],
           ],
         ),
       ),

@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../data/day_label.dart';
 import '../data/journal_fields.dart' show formatMinuteOfDay;
 import '../data/local_repository.dart';
+import '../data/local_repository_impl.dart' show LocalRepositoryImpl;
 import '../l10n/app_localizations.dart';
 import '../state/app_state.dart';
 import '../state/units_controller.dart';
@@ -27,16 +28,111 @@ import '../ui2/screens/day_timeline.dart';
 import '../ui2/screens/home_screen.dart';
 import '../ui2/screens/journal_compose.dart';
 import '../ui2/screens/log_workout.dart';
-import '../ui2/screens/metric_detail.dart';
+import '../ui2/activity/catalogue.dart' show activityLibrary, activityByName;
+import 'live_stress.dart';
+import 'rr_history.dart';
 import '../ui2/screens/readiness_detail.dart';
 import '../ui2/screens/sleep_detail.dart';
 import '../ui2/screens/workout_screen.dart';
+import 'hubs.dart';
+import '../ui2/profile/data.dart' show DataScreen;
+import '../ui2/screens/wellness_screen.dart' show WellnessScreen;
+import '../ui2/screens/calm_breathing.dart' show CalmBreathing;
+import '../ui2/app_shell.dart' show ShellDomain;
 import 'compare.dart';
+import 'calibration.dart';
 import 'dashboard.dart';
 import 'day.dart';
 import 'face.dart';
 
+int? strengthDuration(List? sessions, int start, int end) {
+  if (sessions == null) return null;
+  final strength = activityLibrary
+      .firstWhere((g) => g.name == 'Strength')
+      .items;
+  final spans = <(int, int)>[];
+  for (final item in sessions.whereType<Map>()) {
+    if (!strength.contains(activityByName(item['type'] as String?))) continue;
+    final a = item['start_ts'], b = item['end_ts'];
+    if (a is! int || b is! int || b <= a) return null;
+    if (b > start && a < end) {
+      spans.add((a.clamp(start, end), b.clamp(start, end)));
+    }
+  }
+  if (spans.isEmpty) return null;
+  spans.sort((a, b) => a.$1.compareTo(b.$1));
+  int total = 0, cursor = start;
+  for (final (a, b) in spans) {
+    if (b <= cursor) continue;
+    total += b - (a > cursor ? a : cursor);
+    cursor = b;
+  }
+  return (total / 60).round();
+}
+
+Future<List<TrendDay>> _week(LocalRepository repo, String day) async {
+  final from = localDayStartSec(dayLabelBefore(day, 6)!)!,
+      to = localDayEndSec(day)!;
+  Future<Map<String, num>> values(String metric) async {
+    try {
+      final points = pointsOf(await repo.getChart(metric, from: from, to: to));
+      return {
+        for (final p in points)
+          if (p.t >= from && p.t < to && p.v.isFinite)
+            dayLabelOf(DateTime.fromMillisecondsSinceEpoch(p.t * 1000)): p.v,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  final list = await Future.wait([
+    values('sleep'),
+    values('recovery'),
+    values('strain'),
+  ]);
+  return [for (int n = 6; n >= 0; n--) dayLabelBefore(day, n)!]
+      .map(
+        (d) => (
+          day: d,
+          sleep: list[0][d],
+          recovery: list[1][d],
+          strain: list[2][d],
+        ),
+      )
+      .toList();
+}
+
+Map<String, NightTiming> nightTimings(
+  List<Map<String, dynamic>> rows,
+  String day,
+) {
+  final from = dayLabelBefore(day, 6);
+  if (from == null) return const {};
+  final accepted = <String, NightTiming>{};
+  for (final row in rows) {
+    final date = row['date'], onset = row['onset_ts'], wake = row['wake_ts'];
+    if (date is! String ||
+        date.compareTo(from) < 0 ||
+        date.compareTo(day) > 0 ||
+        onset is! int ||
+        wake is! int ||
+        wake <= onset ||
+        wake - onset > 86400) {
+      continue;
+    }
+    final start = localDayStartSec(date), end = localDayEndSec(date);
+    if (start == null || end == null || wake < start || wake >= end) continue;
+    accepted[date] = (onset: onset, wake: wake);
+  }
+  return accepted;
+}
+
 class DayExtras {
+  final List<TrendDay> week;
+  final Map<String, NightTiming> nights;
+  final int? strengthMin;
+  final StressPoint? recent;
   final List<Entry> entries;
   final DayGraph graph;
   final List<int>? zones;
@@ -44,6 +140,10 @@ class DayExtras {
   final String? level;
   final bool failed;
   const DayExtras({
+    this.week = const [],
+    this.nights = const {},
+    this.strengthMin,
+    this.recent,
     this.entries = const [],
     this.graph = const DayGraph(),
     this.zones,
@@ -63,12 +163,27 @@ class DayExtras {
     // today's is pending. Check the served date before using any of them.
     final timeline = await repo.getDayTimeline(day);
     if (timeline['date'] != day) return const DayExtras();
-    final moments = dayMoments(
-      timeline: {
-        for (final key in ['sleep', 'sessions', 'naps']) key: timeline[key],
-      },
-      l: l,
-    )..sort((a, b) => b.at.compareTo(a.at));
+    final sessions =
+        (timeline['sessions'] as List?)?.whereType<Map>() ?? const <Map>[];
+    // Build each session's moment together with its original row. Overlapping
+    // sessions can share a timestamp or a sport, so neither is an identity.
+    final moments = <(Moment, Map?)>[
+      for (final m in dayMoments(
+        timeline: {
+          for (final key in ['sleep', 'naps']) key: timeline[key],
+        },
+        l: l,
+      ))
+        (m, null),
+      for (final session in sessions)
+        for (final m in dayMoments(
+          timeline: {
+            'sessions': [session],
+          },
+          l: l,
+        ))
+          (m, session),
+    ]..sort((a, b) => b.$1.at.compareTo(a.$1.at));
     // Optional detail reads must not take down a successful timeline.
     Future<T?> optional<T>(Future<T> Function() read) async {
       try {
@@ -81,17 +196,39 @@ class DayExtras {
     final stress =
         (await optional(() => repo.getDayStress(day)))?['stress'] as Map?;
     final night = await optional(() => repo.getDaySleepV2(day));
+    final graph = dayGraph(timeline);
+    final last = graph.hr.lastIndexWhere((v) => v != null);
+    final start = graph.dayStart;
+    final latest = start != null && last >= 0 && repo is LocalRepositoryImpl
+        ? await optional(
+            () => readStressHistory(day, latest: start + last * 60 + 59),
+          )
+        : null;
+    final windows = await optional(
+      () => repo.sleepWindows(days: 7, before: dayLabelBefore(day, -1)),
+    );
     return DayExtras(
+      nights: nightTimings(windows ?? const [], day),
+      recent: latest?.lastOrNull,
+      strengthMin: start == null
+          ? null
+          : strengthDuration(
+              timeline['sessions'] as List?,
+              start,
+              start + graph.hr.length * 60,
+            ),
+      week: await _week(repo, day),
       entries: [
-        for (final m in moments)
+        for (final (m, session) in moments)
           (
+            session: session,
             icon: m.icon,
             name: m.title,
             time: m.detail,
             sleep: m.icon == LucideIcons.moon,
           ),
       ],
-      graph: dayGraph(timeline),
+      graph: graph,
       zones: await optional<List<int>?>(() => repo.getDayZoneMinutes(day)),
       oxygen: (await measuredSpo2On(repo, day)).value,
       stress: stress?['score'] as num?,
@@ -120,7 +257,12 @@ Comparison? _comparison(num? value, Object? block, [int decimals = 0]) {
   );
 }
 
-DayReadings readingsOf(HomeData d, DayExtras extra, {UnitsController? units}) {
+DayReadings readingsOf(
+  HomeData d,
+  DayExtras extra, {
+  UnitsController? units,
+  Map<String, double> shifts = const {},
+}) {
   final settled =
       d.heldOverNight == null &&
       !d.sleepProvisional &&
@@ -140,6 +282,11 @@ DayReadings readingsOf(HomeData d, DayExtras extra, {UnitsController? units}) {
   final oxygen = vendor?['spo2'] ?? d.spo2.value ?? extra.oxygen;
   final ranges = settled && !d.baselinesFailed ? d.baselines : null;
   return DayReadings(
+    shifts: settled && vendor == null ? shifts : const {},
+    week: extra.week,
+    nights: settled ? extra.nights : const {},
+    strengthMin: extra.strengthMin,
+    recentStress: extra.recent,
     performance: vendor?['whoop_performance_pct'],
     consistency: vendor?['whoop_consistency_pct'],
     sleepDebt: vendor?['whoop_debt_min'],
@@ -196,6 +343,7 @@ DayReadings readingsOf(HomeData d, DayExtras extra, {UnitsController? units}) {
 
 class RhythmHome extends StatefulWidget {
   final HomeData data;
+  final Widget? streak;
   final String day;
   final List<String> days;
   final ValueChanged<String> goDay;
@@ -205,6 +353,7 @@ class RhythmHome extends StatefulWidget {
     super.key,
     required this.data,
     required this.day,
+    this.streak,
     required this.days,
     required this.goDay,
     required this.notices,
@@ -216,13 +365,45 @@ class RhythmHome extends StatefulWidget {
 
 class _RhythmHomeState extends State<RhythmHome> {
   DayExtras extra = const DayExtras();
+  bool openingSession = false;
+
+  Future<void> openSession(Map row) async {
+    if (openingSession) return;
+    openingSession = true;
+    final day = widget.day;
+    final route = ModalRoute.of(context);
+    try {
+      final summary = await savedWorkoutSummary(context.read<AppState>(), row);
+      if (!mounted ||
+          day != widget.day ||
+          route?.isCurrent != true ||
+          !TickerMode.valuesOf(context).enabled) {
+        return;
+      }
+      go(context, summary ?? DayTimelineScreen(day: day));
+    } finally {
+      openingSession = false;
+    }
+  }
+
   int generation = 0;
   @override
   void initState() {
     super.initState();
+    PersonalDials.revision.addListener(_refreshScores);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refresh();
     });
+  }
+
+  void _refreshScores() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    PersonalDials.revision.removeListener(_refreshScores);
+    super.dispose();
   }
 
   @override
@@ -275,12 +456,18 @@ class _RhythmHomeState extends State<RhythmHome> {
       day,
     }.toList()..sort();
     final index = days.indexOf(day);
-    final d = readingsOf(widget.data, extra, units: unitsOf(c));
+    final d = readingsOf(
+      widget.data,
+      extra,
+      units: unitsOf(c),
+      shifts: PersonalDials.forDay(day, today: today),
+    );
     final date = today
         ? 'Today'
         : DateFormat.MMMd().format(DateTime.parse(day));
     return Dashboard(
       date: date,
+      workout: openSession,
       today: today,
       data: d,
       calendar: () => _pick(days),
@@ -288,7 +475,10 @@ class _RhythmHomeState extends State<RhythmHome> {
       next: index + 1 < days.length
           ? () => widget.goDay(days[index + 1])
           : null,
-      avatar: const ProfileAvatar(),
+      avatar: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [const ProfileAvatar(), ?widget.streak],
+      ),
       device: batteryLine(c) ?? const Icon(LucideIcons.watch, color: white),
       status: syncedThroughLine(c, day, AppLocalizations.of(c)),
       notices: widget.notices,
@@ -309,9 +499,8 @@ class _RhythmHomeState extends State<RhythmHome> {
           Destination.start => ActivityPicker(
             host: activityHost(c.read<AppState>()),
           ),
-          Destination.health ||
-          Destination.plan ||
-          Destination.stress => _Report(d, dest, day),
+          Destination.stress => StressMonitor(day, days, d.stress),
+          Destination.health || Destination.plan => _Report(d, dest, day),
         });
       },
     );
@@ -327,7 +516,7 @@ class _Report extends StatelessWidget {
   Widget build(BuildContext c) {
     final today = day == todayLabel();
     final health = page == Destination.health;
-    final stress = page == Destination.stress;
+
     return Scaffold(
       backgroundColor: sheet,
       body: Container(
@@ -341,11 +530,7 @@ class _Report extends StatelessWidget {
                   const BackButton(color: white),
                   Expanded(
                     child: Text(
-                      health
-                          ? 'Health Monitor'
-                          : stress
-                          ? 'Stress Monitor'
-                          : 'Daily Outlook',
+                      health ? 'Health Monitor' : 'Daily Outlook',
                       style: title,
                     ),
                   ),
@@ -364,22 +549,6 @@ class _Report extends StatelessWidget {
                 _link(
                   'Explore recovery',
                   () => go(c, ReadinessDetail(day: day)),
-                ),
-              ] else if (stress) ...[
-                Metrics(
-                  [
-                    (
-                      LucideIcons.activity,
-                      'Overnight stress',
-                      d.stress == null ? '—' : '${figure(d.stress)} / 100',
-                    ),
-                  ],
-                  footer:
-                      'This is a nightly estimate from the distribution of beat intervals (Baevsky stress index). It does not measure mood or live daytime stress.',
-                ),
-                _link(
-                  'Stress trends',
-                  () => go(c, const MetricDetail('stress')),
                 ),
               ] else ...[
                 Panel(Text(d.summary, style: body)),
@@ -472,8 +641,24 @@ class _BandCheckState extends State<BandCheck> {
   bool _checking = false;
   String? _observation;
   String? _checkedBand;
+  late final AppState _owner;
+  bool _streaming = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current == _streaming) return;
+    _streaming = current;
+    if (current) {
+      _owner.retainLiveHrView();
+    } else {
+      _owner.releaseLiveHrView();
+    }
+  }
 
   Future<void> _checkHistory(AppState app, String address) async {
+    if (_checking || app.paired?.remoteId != address) return;
     final before = app.lastRecordAt;
     setState(() {
       _checking = true;
@@ -485,12 +670,16 @@ class _BandCheckState extends State<BandCheck> {
       // Same manual sync path and timeout as pull-to-refresh on Home.
       await app.syncNow().timeout(const Duration(seconds: 90));
       if (!mounted) return;
-      result = historyObservation(
-        before,
-        app.lastRecordAt,
-        DateTime.now(),
-        untrustedClock: app.bandRecordTimeUnknown,
-      );
+      result =
+          !app.isConnected ||
+              app.device.address?.toLowerCase() != address.toLowerCase()
+          ? 'Still offline. Keep the band nearby, check Bluetooth, then try again.'
+          : historyObservation(
+              before,
+              app.lastRecordAt,
+              DateTime.now(),
+              untrustedClock: app.bandRecordTimeUnknown,
+            );
     } on TimeoutException {
       result =
           'Sync is taking longer than expected. Check Last record again shortly.';
@@ -508,6 +697,7 @@ class _BandCheckState extends State<BandCheck> {
   @override
   void initState() {
     super.initState();
+    _owner = context.read<AppState>();
     _clock = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
     });
@@ -516,6 +706,7 @@ class _BandCheckState extends State<BandCheck> {
   @override
   void dispose() {
     _clock?.cancel();
+    if (_streaming) _owner.releaseLiveHrView();
     super.dispose();
   }
 
@@ -536,6 +727,9 @@ class _BandCheckState extends State<BandCheck> {
           )
         : null;
     final time = app.lastRecordAt;
+    final age = time == null || app.bandRecordTimeUnknown
+        ? null
+        : DateTime.now().difference(time);
     final version = linked ? band.firmware : null;
     return Scaffold(
       backgroundColor: sheet,
@@ -575,6 +769,18 @@ class _BandCheckState extends State<BandCheck> {
                       ? '—'
                       : DateFormat('MMM d, HH:mm').format(time),
                 ),
+                if (paired != null && age != null && !age.isNegative)
+                  (
+                    LucideIcons.clock,
+                    'Record age',
+                    age.inMinutes < 1
+                        ? 'Just now'
+                        : age.inHours < 1
+                        ? '${age.inMinutes} min'
+                        : '${age.inHours} h ${age.inMinutes % 60} min',
+                  ),
+                if (paired != null && app.bandRecordTimeUnknown)
+                  (LucideIcons.clock, 'Record age', 'Check clock'),
               ]),
               const SizedBox(height: 14),
               Panel(
@@ -598,15 +804,22 @@ class _BandCheckState extends State<BandCheck> {
                       ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      onPressed: linked && !_checking
+                      onPressed:
+                          paired != null &&
+                              (linked || !app.isConnected) &&
+                              !_checking
                           ? () => _checkHistory(app, paired.remoteId)
                           : null,
                       icon: const Icon(LucideIcons.refreshCw),
                       label: Text(
-                        _checking ? 'Checking…' : 'Sync and check history',
+                        _checking
+                            ? 'Checking…'
+                            : !linked && paired != null
+                            ? 'Reconnect and check history'
+                            : 'Sync and check history',
                       ),
                     ),
-                    if (linked &&
+                    if (paired != null &&
                         _checkedBand == paired.remoteId &&
                         _observation != null)
                       Padding(
@@ -647,4 +860,60 @@ class _BandCheckState extends State<BandCheck> {
       ),
     );
   }
+}
+
+Widget rhythmHub(BuildContext c, int index, ValueChanged<ShellDomain> select) {
+  if (index == 2) return const _PrivateBoard();
+  return MorePage((page) {
+    if (page == ToolPage.activity) {
+      select(ShellDomain.activity);
+      return;
+    }
+    if (page == ToolPage.sleep) {
+      select(ShellDomain.sleep);
+      return;
+    }
+    final screen = switch (page) {
+      ToolPage.journal => JournalCompose(date: todayLabel()),
+      ToolPage.insights => const WellnessScreen(
+        initialTab: WellnessScreen.habitsTab,
+      ),
+      ToolPage.breath => const CalmBreathing(),
+      ToolPage.alarm => const AlarmScreen(),
+      ToolPage.profile => const ProfileHome(),
+      ToolPage.device => const BandCheck(),
+      ToolPage.compare => const CompareScreen(),
+      ToolPage.data => const DataScreen(),
+      _ => null,
+    };
+    if (screen != null) go(c, screen);
+  });
+}
+
+class _PrivateBoard extends StatefulWidget {
+  const _PrivateBoard();
+  @override
+  State<_PrivateBoard> createState() => _PrivateBoardState();
+}
+
+class _PrivateBoardState extends State<_PrivateBoard> {
+  List<TrendDay>? history;
+  int generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final id = ++generation;
+    final repo = context.read<AppState>().repo;
+    final data = repo == null ? <TrendDay>[] : await _week(repo, todayLabel());
+    if (mounted && id == generation) setState(() => history = data);
+  }
+
+  @override
+  Widget build(BuildContext c) => history == null
+      ? const Center(child: CircularProgressIndicator())
+      : CirclePage(history!, refresh: _load);
 }

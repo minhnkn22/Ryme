@@ -276,6 +276,14 @@ void main() {
         await tester.tap(find.text(s));
         await tester.pumpAndSettle();
         expect(find.byType(Breakdown), findsOneWidget);
+        if (s == 'RECOVERY') {
+          await tester.drag(find.byType(PageView), Offset(-width * .8, 0));
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<Breakdown>(find.byType(Breakdown)).score.route,
+            Destination.strain,
+          );
+        }
         await tester.pageBack();
         await tester.pumpAndSettle();
       }

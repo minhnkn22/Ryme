@@ -22,7 +22,26 @@ enum Destination {
   steps,
 }
 
-typedef Entry = ({IconData icon, String name, String time, bool sleep});
+typedef NightTiming = ({int onset, int wake});
+typedef TrendDay = ({String day, num? sleep, num? recovery, num? strain});
+typedef StressPoint = ({int at, double score});
+String clockAt(int epoch) {
+  final d = DateTime.fromMillisecondsSinceEpoch(epoch * 1000);
+  return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+String stressBand(double score) => score < 1
+    ? 'Low'
+    : score < 2
+    ? 'Medium'
+    : 'High';
+typedef Entry = ({
+  IconData icon,
+  String name,
+  String time,
+  bool sleep,
+  Map? session,
+});
 typedef Stat = (IconData, String, String);
 typedef Score = ({
   String label,
@@ -93,6 +112,11 @@ class DayReadings {
   final List<Entry> entries;
   final List<double?> pulse;
   final int? midnight;
+  final StressPoint? recentStress;
+  final int? strengthMin;
+  final List<TrendDay> week;
+  final Map<String, NightTiming> nights;
+  final Map<String, double> shifts;
   final bool extraFailed;
   final SleepStageMin? stages;
   const DayReadings({
@@ -112,6 +136,11 @@ class DayReadings {
     this.entries = const [],
     this.pulse = const [],
     this.midnight,
+    this.week = const [],
+    this.nights = const {},
+    this.shifts = const {},
+    this.strengthMin,
+    this.recentStress,
     this.stages,
     this.efficiency,
     this.bedtime,
@@ -191,14 +220,54 @@ class DayReadings {
     final rest = minutes == null
         ? ''
         : ' You slept ${hours(minutes)}${sleep == null ? '' : ' of your ${hours(need)} sleep need'}.';
-    if (target == null) return 'Your recovery is ${figure(recovery)}%.$rest';
+    final recoveryLabel = scores[1].number;
+    if (target == null) return 'Your recovery is $recoveryLabel%.$rest';
     if (strain != null && strain! >= target!) {
       return 'Your day strain is ${figure(strain, 1)}, meeting your target of ${figure(target, 1)}.$rest';
     }
-    return 'With ${figure(recovery)}% recovery, your strain target is ${figure(target, 1)}.$rest';
+    return 'With $recoveryLabel% recovery, your strain target is ${figure(target, 1)}.$rest';
   }
 
-  List<Score> get scores {
+  List<Score> get scores => [for (final score in _baseScores) _adjust(score)];
+  Score _adjust(Score s) {
+    final shift = shifts[s.route.name];
+    final raw = double.tryParse(s.number);
+    final strainDial = s.route == Destination.strain;
+    final limit = strainDial ? 21.0 : 100.0;
+    if (shift == null ||
+        !shift.isFinite ||
+        raw == null ||
+        raw <= 0 ||
+        raw > limit ||
+        s.fraction == null ||
+        s.note.isNotEmpty ||
+        exported(s.route)) {
+      return s;
+    }
+    final revised = (raw + shift).clamp(0.0, limit);
+    return (
+      label: s.label,
+      detail: s.route == Destination.sleep ? 'Sleep estimate' : s.detail,
+      number: figure(revised, strainDial ? 1 : 0),
+      unit: s.unit,
+      fraction: revised / limit,
+      color: s.route == Destination.recovery ? recoveryTint(revised) : s.color,
+      note: 'Personal estimate',
+      route: s.route,
+      stats: [
+        ...s.stats,
+        (
+          LucideIcons.chartNoAxesCombined,
+          'Local score',
+          '${s.number}${s.unit}',
+        ),
+      ],
+      explanation:
+          'Adjusted by ${shift > 0 ? '+' : ''}${figure(shift, strainDial ? 1 : 0)} points based on your past WHOOP comparisons. ${s.explanation}',
+    );
+  }
+
+  List<Score> get _baseScores {
     final s = sleep;
     final perf = performance;
     final z = zones;
@@ -303,6 +372,12 @@ class DayReadings {
             'Heart rate zones 4–5',
             hours(hasZones ? z[3] + z[4] : null),
           ),
+          if (strengthMin != null)
+            (
+              LucideIcons.dumbbell,
+              'Strength activity time',
+              hours(strengthMin),
+            ),
           (
             LucideIcons.flame,
             'Active energy',

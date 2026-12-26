@@ -3399,6 +3399,19 @@ class _HomeScreenState extends State<HomeScreen>
       return DecoratedBox(
         decoration: sky,
         child: _refreshable(RhythmHome(
+          streak: isToday && (_streak?.days ?? 0) > 0
+              ? GestureDetector(
+                  onTap: () => openStreak(c, _streak!),
+                  child: Tooltip(
+                    message: 'Workout streak',
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(LucideIcons.flame, size: 15, color: Colors.orangeAccent),
+                      Text('${_streak!.days}', style: const TextStyle(
+                          color: Colors.white, fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+                )
+              : null,
           day: day,
           data: d,
           days: _days,

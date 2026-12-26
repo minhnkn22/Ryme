@@ -42,6 +42,7 @@ import 'ui2/screens/log_workout.dart';
 import 'ui2/screens/detected_activities.dart';
 import 'ui2/screens/nutrition_screen.dart';
 import 'ui2/screens/sleep_tab.dart';
+import 'rhythm/native.dart' show rhythmHub;
 import 'ui2/screens/wellness_screen.dart';
 import 'ui2/screens/workout_screen.dart';
 import 'ui2/ui2.dart';
@@ -607,7 +608,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
   /// programmatic jump drives it through this notifier instead of re-keying:
   /// recreating AppShell would rebuild the tab stack and lose every visited
   /// tab's state (scroll position included) on a notification deep link.
-  late final ValueNotifier<ShellDomain> _selection;
+  late final ShellSelection _selection;
 
   AppState? _app;
   GuideRunner? _guideRunner;
@@ -620,7 +621,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
     // A tapped notification asks for a tab via AppState.navRequest. Jump there,
     // then clear the request so it isn't replayed on rebuild.
     _app = context.read<AppState>();
-    _selection = ValueNotifier(_domain);
+    _selection = ShellSelection(_domain);
     _guideRunner = context.read<GuideRunner?>();
     // Guide navigation is temporary; only the user's own tab changes persist.
     _guideShell = this;
@@ -710,7 +711,10 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
   }
 
   void _go(ShellDomain d, {bool persist = true}) {
-    if (d == _domain) return;
+    if (d == _domain) {
+      _selection.revealCurrent();
+      return;
+    }
     setState(() => _domain = d);
     if (persist) Prefs.setInt(Prefs.shellTabV2, d.index);
     // AppShell reports notifier-driven changes through onSelect as well.
@@ -742,6 +746,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
     return AppShell(
       initial: _domain,
       coach: () => go(context, const CoachScreen()),
+      hub: (index, select) => rhythmHub(context, index, select),
       selection: _selection,
       banner: live ? const _LiveSessionBar() : null,
       onSelect: (d) {

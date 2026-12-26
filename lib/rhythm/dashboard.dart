@@ -4,6 +4,7 @@ import 'day.dart';
 import 'face.dart';
 
 class Dashboard extends StatelessWidget {
+  final ValueChanged<Map>? workout;
   final DayReadings data;
   final String date;
   final bool today;
@@ -22,6 +23,7 @@ class Dashboard extends StatelessWidget {
     required this.calendar,
     required this.avatar,
     required this.device,
+    this.workout,
     this.previous,
     this.next,
     this.notices = const [],
@@ -32,12 +34,7 @@ class Dashboard extends StatelessWidget {
     Navigator.push(
       c,
       MaterialPageRoute<void>(
-        builder: (_) => Breakdown(
-          score: score,
-          data: data,
-          date: date,
-          onMore: () => open(score.route),
-        ),
+        builder: (_) => _ScorePager(data, date, score.route, open),
       ),
     );
   }
@@ -47,6 +44,7 @@ class Dashboard extends StatelessWidget {
     final scores = data.scores;
     final items = data.entries;
     final stress = data.stress;
+    final point = data.recentStress;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 40),
@@ -54,7 +52,10 @@ class Dashboard extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: Align(alignment: Alignment.centerLeft, child: avatar),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(fit: BoxFit.scaleDown, child: avatar),
+              ),
             ),
             Panel(
               Row(
@@ -203,13 +204,21 @@ class Dashboard extends StatelessWidget {
                 child: _monitor(
                   'Stress monitor',
                   LucideIcons.activity,
-                  stress == null
+                  point != null
+                      ? stressBand(point.score)
+                      : stress == null
                       ? 'No reading'
                       : data.stressLevel ?? 'Recorded',
-                  stress == null
+                  point != null
+                      ? '${point.score.toStringAsFixed(1)}  •  ${clockAt(point.at)}'
+                      : stress == null
                       ? 'Overnight'
                       : '${figure(stress)}/100 • Night',
-                  stress == null ? subtle : ice,
+                  point != null
+                      ? (point.score >= 2 ? amber : mint)
+                      : stress == null
+                      ? subtle
+                      : ice,
                   Destination.stress,
                 ),
               ),
@@ -313,6 +322,10 @@ class Dashboard extends StatelessWidget {
                   item.name,
                   item.sleep ? Destination.sleep : Destination.timeline,
                   detail: item.time,
+                  strain: item.session?['strain'] as num?,
+                  onTap: item.session == null || workout == null
+                      ? null
+                      : () => workout!(item.session!),
                   color: item.sleep ? ice : blue,
                 ),
               ],
@@ -438,8 +451,10 @@ class Dashboard extends StatelessWidget {
     Destination dest, {
     String? detail,
     Color color = white,
+    VoidCallback? onTap,
+    num? strain,
   }) => InkWell(
-    onTap: () => open(dest),
+    onTap: onTap ?? () => open(dest),
     child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(
@@ -459,6 +474,14 @@ class Dashboard extends StatelessWidget {
               ],
             ),
           ),
+          if (strain != null && strain.isFinite && strain >= 0 && strain <= 21)
+            Padding(
+              padding: const EdgeInsets.only(left: 6, right: 8),
+              child: Text(
+                figure(strain, 1),
+                style: title.copyWith(color: blue, fontSize: 16),
+              ),
+            ),
           const Icon(LucideIcons.chevronRight, size: 16, color: subtle),
         ],
       ),
@@ -522,9 +545,9 @@ class RhythmBar extends StatelessWidget {
                   children: [
                     for (final (i, t) in const [
                       (LucideIcons.house, 'Home'),
-                      (LucideIcons.moon, 'Sleep'),
-                      (LucideIcons.activity, 'Activity'),
                       (LucideIcons.heartPulse, 'Health'),
+                      (LucideIcons.users, 'Community'),
+                      (LucideIcons.menu, 'More'),
                     ].indexed)
                       Expanded(
                         child: Semantics(
@@ -543,11 +566,14 @@ class RhythmBar extends StatelessWidget {
                                     size: 21,
                                   ),
                                   const SizedBox(height: 5),
-                                  Text(
-                                    t.$2,
-                                    style: body.copyWith(
-                                      fontSize: 11,
-                                      color: i == index ? white : subtle,
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      t.$2,
+                                      style: body.copyWith(
+                                        fontSize: 11,
+                                        color: i == index ? white : subtle,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -591,4 +617,41 @@ class RhythmBar extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _ScorePager extends StatefulWidget {
+  final DayReadings data;
+  final String date;
+  final Destination first;
+  final ValueChanged<Destination> open;
+  const _ScorePager(this.data, this.date, this.first, this.open);
+  @override
+  State<_ScorePager> createState() => _ScorePagerState();
+}
+
+class _ScorePagerState extends State<_ScorePager> {
+  late final controller = PageController(
+    initialPage: widget.data.scores.indexWhere((s) => s.route == widget.first),
+  );
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final scores = widget.data.scores;
+    return PageView.builder(
+      controller: controller,
+      itemCount: scores.length,
+      itemBuilder: (ctx, i) => Breakdown(
+        key: PageStorageKey(scores[i].route),
+        score: scores[i],
+        data: widget.data,
+        date: widget.date,
+        onMore: () => widget.open(scores[i].route),
+      ),
+    );
+  }
 }

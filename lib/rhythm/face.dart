@@ -423,6 +423,28 @@ class Breakdown extends StatelessWidget {
                 ),
               ),
             ),
+            if (score.route == Destination.sleep && data.stages != null)
+              TimeSplit('SLEEP STAGES', [
+                ('Awake', data.stages!.awake, subtle),
+                ('Light', data.stages!.light, ice),
+                ('Deep', data.stages!.deep, blue),
+                ('REM', data.stages!.rem, const Color(0xffac9af5)),
+              ]),
+            if (score.route == Destination.strain && data.zones?.length == 5)
+              TimeSplit('TIME IN HEART RATE ZONES', [
+                for (int i = 0; i < 5; i++)
+                  (
+                    'Zone ${i + 1}',
+                    data.zones![i],
+                    [ice, blue, mint, amber, red][i],
+                  ),
+              ]),
+            if (data.week.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              WeekChart(data.week, score),
+              if (score.route == Destination.sleep && data.nights.isNotEmpty)
+                NightSchedule(data.week, data.nights),
+            ],
           ],
         ),
       ),
@@ -511,4 +533,262 @@ class _Pulse extends CustomPainter {
 
   @override
   bool shouldRepaint(_Pulse old) => samples != old.samples;
+}
+
+class WeekChart extends StatefulWidget {
+  final List<TrendDay> week;
+  final Score score;
+  const WeekChart(this.week, this.score, {super.key});
+  @override
+  State<WeekChart> createState() => _WeekChartState();
+}
+
+class _WeekChartState extends State<WeekChart> {
+  int? active;
+  @override
+  Widget build(BuildContext c) {
+    final week = widget.week;
+    final sleep = widget.score.route == Destination.sleep;
+    final recovery = widget.score.route == Destination.recovery;
+    final data = [
+      for (final d in week)
+        sleep
+            ? d.sleep
+            : recovery
+            ? d.recovery
+            : d.strain,
+    ];
+    if (data.nonNulls.isEmpty) return const SizedBox.shrink();
+    final high = sleep
+        ? math.max(1.0, data.nonNulls.map((v) => v.toDouble()).reduce(math.max))
+        : recovery
+        ? 100.0
+        : 21.0;
+    final i = active != null && active! < data.length
+        ? active!
+        : data.lastIndexWhere((v) => v != null);
+    final value = data[i];
+    return Panel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            sleep
+                ? 'TIME ASLEEP'
+                : recovery
+                ? 'RECOVERY'
+                : 'DAY STRAIN',
+            style: micro,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                value == null
+                    ? '—'
+                    : sleep
+                    ? hours(value)
+                    : recovery
+                    ? '${figure(value)}%'
+                    : figure(value, 1),
+                style: title.copyWith(fontSize: 28),
+              ),
+              Text(week[i].day, style: body.copyWith(color: subtle)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (final (j, d) in week.indexed)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    label: d.day,
+                    selected: j == i,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => active = j),
+                      child: Column(
+                        children: [
+                          if (data[j] == null)
+                            const Text('—', style: micro)
+                          else
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              width: 20,
+                              height: math.max(
+                                2.0,
+                                80 * (data[j]! / high).clamp(0, 1),
+                              ),
+                              decoration: BoxDecoration(
+                                color:
+                                    (recovery
+                                            ? recoveryTint(data[j])
+                                            : widget.score.color)
+                                        .withValues(alpha: i == j ? 1 : .55),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                            ),
+                          const SizedBox(height: 8),
+                          Text(
+                            d.day.substring(8),
+                            style: micro.copyWith(
+                              color: i == j ? white : subtle,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Saved values  •  Tap a day to inspect it',
+            style: body.copyWith(color: subtle, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Each row is aligned to local midnight on the date of waking. The strip
+/// compares clock times only. The time-asleep chart excludes awake minutes.
+class NightSchedule extends StatelessWidget {
+  final List<TrendDay> week;
+  final Map<String, NightTiming> nights;
+  const NightSchedule(this.week, this.nights, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final positions = <String, (int, int)>{};
+    for (final d in week) {
+      final n = nights[d.day];
+      if (n == null) continue;
+      final a = DateTime.fromMillisecondsSinceEpoch(n.onset * 1000);
+      final b = DateTime.fromMillisecondsSinceEpoch(n.wake * 1000);
+      final x = a.hour * 60 + a.minute - (DateUtils.isSameDay(a, b) ? 0 : 1440);
+      final y = b.hour * 60 + b.minute;
+      if (y > x) positions[d.day] = (x, y);
+    }
+    if (positions.isEmpty) return const SizedBox.shrink();
+    final start = positions.values.map((p) => p.$1).reduce(math.min);
+    final end = positions.values.map((p) => p.$2).reduce(math.max);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Panel(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('SLEEP SCHEDULE', style: micro),
+            const SizedBox(height: 10),
+            for (final d in week)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: Row(
+                  children: [
+                    Text(
+                      d.day.substring(8),
+                      style: micro.copyWith(color: subtle),
+                    ),
+                    const SizedBox(width: 12),
+                    if (positions[d.day] case (final x, final y)) ...[
+                      Text(
+                        clockAt(nights[d.day]!.onset),
+                        style: body.copyWith(fontSize: 12),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            if (x > start) Spacer(flex: x - start),
+                            Expanded(
+                              flex: y - x,
+                              child: Container(
+                                height: 10,
+                                decoration: BoxDecoration(
+                                  color: d == week.last
+                                      ? ice
+                                      : ice.withValues(alpha: .57),
+                                  borderRadius: curve,
+                                ),
+                              ),
+                            ),
+                            if (y < end) Spacer(flex: end - y),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        clockAt(nights[d.day]!.wake),
+                        style: body.copyWith(fontSize: 12),
+                      ),
+                    ] else
+                      const Text('—', style: body),
+                  ],
+                ),
+              ),
+            const SizedBox(height: 8),
+            Text(
+              'Local sleep and wake times, including any awake periods. Each row ends on the date shown.',
+              style: body.copyWith(color: subtle, fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TimeSplit extends StatelessWidget {
+  final List<(String, int?, Color)> rows;
+  final String heading;
+  const TimeSplit(this.heading, this.rows, {super.key});
+  @override
+  Widget build(BuildContext c) {
+    if (!rows.any((row) => row.$2 != null)) return const SizedBox.shrink();
+    final total = rows.fold<int>(0, (t, row) => t + (row.$2 ?? 0));
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Panel(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(heading, style: micro),
+            if (total > 0 && rows.every((r) => r.$2 != null)) ...[
+              const SizedBox(height: 16),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Row(
+                  children: [
+                    for (final row in rows)
+                      if (row.$2! > 0)
+                        Expanded(
+                          flex: row.$2!,
+                          child: Container(color: row.$3, height: 12),
+                        ),
+                  ],
+                ),
+              ),
+            ],
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.circle, size: 9, color: row.$3),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(row.$1, style: body)),
+                    Text(hours(row.$2), style: title.copyWith(fontSize: 16)),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }

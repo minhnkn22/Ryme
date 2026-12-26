@@ -1,15 +1,6 @@
-// The four-tab shell.
-//
-// Today · Sleep · Activity · Health. Stable: the contents personalise, the
-// mental map does not. Each domain owns an accent, so colour tells you where
-// you are before the label does. Profile is not a tab; every tab's header
-// carries the avatar into it.
-//
-// There is no fifth tab, and the type system is what says so — [ShellDomain]
-// is a closed enum and [AppShell] takes a builder keyed by it, so "just add a
-// tab for X" is a change to this file with a reviewer attached, not something
-// a screen can do on its own. Anything that feels like another destination is
-// a section or a pushed screen inside the domain that owns it.
+// Keep the four core domain indices stable for existing notifications, guides
+// and live sessions. The dark Rhythm bar exposes Sleep and Activity under
+// More. Its Community and More views live above the selected core domain.
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -55,6 +46,13 @@ enum ShellDomain {
 // is the gate, so `Navigator.of` pushes above the shell entirely. Screens take
 // their accent as a parameter, which is honest about where it comes from.
 
+/// An incoming deep link can target a domain already mounted under More.
+/// ValueNotifier normally suppresses an assignment of the existing value.
+class ShellSelection extends ValueNotifier<ShellDomain> {
+  ShellSelection(super.value);
+  void revealCurrent() => notifyListeners();
+}
+
 class AppShell extends StatefulWidget {
   /// Builds the body of one domain. Called lazily — a tab is not built until
   /// it is first selected, then kept alive by the [IndexedStack].
@@ -62,6 +60,9 @@ class AppShell extends StatefulWidget {
 
   final ShellDomain initial;
   final VoidCallback? coach;
+  // Optional dark Rhythm destinations. Preserve ShellDomain indices for
+  // existing deep links, restored tabs and the live workout controller.
+  final Widget Function(int, ValueChanged<ShellDomain>)? hub;
 
   /// Notified on every tab change, including a re-tap of the current tab
   /// (which domains conventionally use to scroll to top) and a return via Back.
@@ -84,6 +85,7 @@ class AppShell extends StatefulWidget {
     required this.builder,
     this.initial = ShellDomain.today,
     this.coach,
+    this.hub,
     this.onSelect,
     this.banner,
     this.selection,
@@ -94,6 +96,8 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
+  int? _overlay;
+  final Set<int> _hubs = {};
   late ShellDomain _current = widget.initial;
   late final Set<ShellDomain> _built = {widget.initial};
   // Tabs are kept alive, not pushed onto the Navigator. Keep their history
@@ -143,7 +147,11 @@ class _AppShellState extends State<AppShell> {
   void _followSelection() {
     final s = widget.selection;
     if (s == null) return;
-    if (s.value != _current) _select(s.value);
+    if (s.value != _current) {
+      _select(s.value);
+    } else if (_overlay != null) {
+      setState(() => _overlay = null);
+    }
   }
 
   void _select(ShellDomain d, {bool notify = true}) {
@@ -151,6 +159,7 @@ class _AppShellState extends State<AppShell> {
       // Each tab at most once, most recent last, so switching back and forth
       // between two tabs does not add a Back press per switch. Today stays in
       // as the way back into the app even while it is the tab on screen.
+      _overlay = null;
       if (d != _current) {
         _history.remove(_current);
         // Leaving Today puts it back at the bottom, never on top: it is the
@@ -168,7 +177,28 @@ class _AppShellState extends State<AppShell> {
     if (notify) widget.onSelect?.call(d);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!P.of(context).dark) _overlay = null;
+  }
+
+  void _rhythmSelect(int index) {
+    if (index < 2) {
+      _select(index == 0 ? ShellDomain.today : ShellDomain.health);
+      return;
+    }
+    setState(() {
+      _hubs.add(index);
+      _overlay = index;
+    });
+  }
+
   void _back() {
+    if (_overlay != null) {
+      setState(() => _overlay = null);
+      return;
+    }
     if (_history.isEmpty) return;
     setState(() {
       _current = _history.removeLast();
@@ -180,8 +210,11 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext c) {
     final p = P.of(c);
+    final active = p.dark && widget.coach != null && widget.hub != null
+        ? _overlay
+        : null;
     return PopScope<Object?>(
-      canPop: _history.isEmpty,
+      canPop: _history.isEmpty && active == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
@@ -193,7 +226,9 @@ class _AppShellState extends State<AppShell> {
             children: [
               Expanded(
                 child: IndexedStack(
-                  index: _current.index,
+                  index: active == null
+                      ? _current.index
+                      : ShellDomain.values.length + active - 2,
                   children: [
                     // An unvisited tab is an empty box, not a built screen — the
                     // old shell built all forty screens' worth of state on launch.
@@ -202,6 +237,12 @@ class _AppShellState extends State<AppShell> {
                         widget.builder(c, d)
                       else
                         const SizedBox.shrink(),
+                    if (widget.hub != null)
+                      for (final i in [2, 3])
+                        if (_hubs.contains(i))
+                          widget.hub!(i, _select)
+                        else
+                          const SizedBox.shrink(),
                   ],
                 ),
               ),
@@ -209,10 +250,19 @@ class _AppShellState extends State<AppShell> {
             ],
           ),
         ),
-        bottomNavigationBar: widget.coach != null && p.dark
-            ? RhythmBar(index: _current.index,
-                select: (i) => _select(ShellDomain.values[i]),
-                coach: widget.coach!)
+        bottomNavigationBar:
+            widget.coach != null && widget.hub != null && p.dark
+            ? RhythmBar(
+                index:
+                    active ??
+                    switch (_current) {
+                      ShellDomain.today => 0,
+                      ShellDomain.health => 1,
+                      _ => 3,
+                    },
+                select: _rhythmSelect,
+                coach: widget.coach!,
+              )
             : _TabBar(current: _current, onTap: _select),
       ),
     );
@@ -277,26 +327,26 @@ class _Tab extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-            AnimatedContainer(
-              duration: motion(c, Motion.base),
-              padding: EdgeInsets.symmetric(
-                horizontal: on ? S.x3 : 0,
-                vertical: S.x1,
+              AnimatedContainer(
+                duration: motion(c, Motion.base),
+                padding: EdgeInsets.symmetric(
+                  horizontal: on ? S.x3 : 0,
+                  vertical: S.x1,
+                ),
+                decoration: BoxDecoration(
+                  color: on ? p.wash(domain.accent) : const Color(0x00000000),
+                  borderRadius: R.rPill,
+                ),
+                child: Icon(domain.icon, size: 20, color: ink),
               ),
-              decoration: BoxDecoration(
-                color: on ? p.wash(domain.accent) : const Color(0x00000000),
-                borderRadius: R.rPill,
-              ),
-              child: Icon(domain.icon, size: 20, color: ink),
-            ),
               const SizedBox(height: 3),
               Text(
                 label,
                 textAlign: TextAlign.center,
-              style: F.over.copyWith(
-                color: ink,
-                fontWeight: on ? FontWeight.w600 : FontWeight.w500,
-              ),
+                style: F.over.copyWith(
+                  color: ink,
+                  fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
             ],
           ),

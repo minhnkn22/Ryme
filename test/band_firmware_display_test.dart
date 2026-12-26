@@ -64,10 +64,16 @@ class _BandApp extends AppState {
 
   // The detail route normally uses these hooks to request platform HR streaming.
   @override
-  void retainLiveHrView() {}
+  void retainLiveHrView() {
+    liveOwners++;
+  }
+
+  int liveOwners = 0;
 
   @override
-  void releaseLiveHrView() {}
+  void releaseLiveHrView() {
+    liveOwners--;
+  }
 }
 
 Future<void> _openSources(WidgetTester tester, _BandApp app) async {
@@ -124,6 +130,7 @@ void main() {
           ),
         ),
       );
+      expect(app.liveOwners, 1);
       expect(find.textContaining('HISTORY UNVERIFIED'), findsOneWidget);
       await tester.tap(find.text('Sync and check history'));
       await tester.pumpAndSettle();
@@ -132,11 +139,17 @@ void main() {
       await tester.tap(find.text('Sync and check history'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Stored history advanced'), findsOneWidget);
+      app.disconnect();
+      await tester.pump();
+      await tester.tap(find.text('Reconnect and check history'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Still offline'), findsOneWidget);
       app.connect(secondAddress);
       await tester.pump();
       expect(find.textContaining('Stored history advanced'), findsNothing);
       expect(find.textContaining('HISTORY UNVERIFIED'), findsNothing);
       await tester.pumpWidget(const SizedBox());
+      expect(app.liveOwners, 0);
     },
   );
 

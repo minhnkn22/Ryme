@@ -2970,6 +2970,7 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_stressFeed.close());
     _stayAwakeTimer?.cancel();
     _stopBackToSleep(release: false);
     unawaited(_scaleWatcher?.stop());
@@ -4896,7 +4897,16 @@ class AppState extends ChangeNotifier {
   // Ephemeral live high-rate frame (0x28/0x2B/0x33) — NOT persisted. The
   // breathing session taps the RR-bearing frames (0x28 compact HR, 0x2B R10)
   // into its in-memory buffer. Cheap-bounded; cleared at each session start.
+  // Opt-in, memory-only feed for the foreground Stress Monitor. It shares the
+  // existing compact HR subscription. A second stream could duplicate beats.
+  final _stressFeed = StreamController<proto.RealtimeRrResult>.broadcast();
+  Stream<proto.RealtimeRrResult> get stressBeats => _stressFeed.stream;
+
   void _onLiveFrame(int pt, String hex, int? recTs) {
+    if (pt == 0x28 && _stressFeed.hasListener && !_stressFeed.isClosed) {
+      final sample = proto.realtimeRr(hex);
+      if (sample != null && sample.rrMs.isNotEmpty) _stressFeed.add(sample);
+    }
     // NOTE: deliberately do NOT advance _lastRecTs from live frames. Live frames
     // (0x28/0x2B/0x33) are ephemeral and NEVER persisted, and they carry the
     // CURRENT wall-clock time — so bumping _lastRecTs here pinned the "last data"
