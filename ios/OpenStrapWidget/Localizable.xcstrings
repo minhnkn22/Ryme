@@ -599,140 +599,140 @@
         }
       }
     },
-    "Open OpenStrap and sync your band.": {
+    "Open Ryme and sync your band.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Öffne OpenStrap und synchronisiere dein Band."
+            "value": "Öffne Ryme und synchronisiere dein Band."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abre OpenStrap y sincroniza tu banda."
+            "value": "Abre Ryme y sincroniza tu banda."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ouvrez OpenStrap et synchronisez votre bracelet."
+            "value": "Ouvrez Ryme et synchronisez votre bracelet."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap खोलें और अपना बैंड सिंक करें।"
+            "value": "Ryme खोलें और अपना बैंड सिंक करें।"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Откройте OpenStrap и синхронизируйте браслет."
+            "value": "Откройте Ryme и синхронизируйте браслет."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เปิด OpenStrap แล้วซิงค์สายรัดของคุณ"
+            "value": "เปิด Ryme แล้วซิงค์สายรัดของคุณ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开 OpenStrap 并同步你的手环。"
+            "value": "打开 Ryme 并同步你的手环。"
           }
         }
       }
     },
-    "OpenStrap · HRV not measured": {
+    "Ryme · HRV not measured": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · HRV nicht gemessen"
+            "value": "Ryme · HRV nicht gemessen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · VFC no medida"
+            "value": "Ryme · VFC no medida"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · VFC non mesurée"
+            "value": "Ryme · VFC non mesurée"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · HRV नहीं मापा गया"
+            "value": "Ryme · HRV नहीं मापा गया"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · ВСР не измерена"
+            "value": "Ryme · ВСР не измерена"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · ยังไม่ได้วัด HRV"
+            "value": "Ryme · ยังไม่ได้วัด HRV"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · 未测量 HRV"
+            "value": "Ryme · 未测量 HRV"
           }
         }
       }
     },
-    "OpenStrap · no recent data": {
+    "Ryme · no recent data": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · keine aktuellen Daten"
+            "value": "Ryme · keine aktuellen Daten"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · sin datos recientes"
+            "value": "Ryme · sin datos recientes"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · aucune donnée récente"
+            "value": "Ryme · aucune donnée récente"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · हाल का कोई डेटा नहीं"
+            "value": "Ryme · हाल का कोई डेटा नहीं"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · нет свежих данных"
+            "value": "Ryme · нет свежих данных"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · ไม่มีข้อมูลล่าสุด"
+            "value": "Ryme · ไม่มีข้อมูลล่าสุด"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "OpenStrap · 暂无最新数据"
+            "value": "Ryme · 暂无最新数据"
           }
         }
       }

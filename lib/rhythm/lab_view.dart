@@ -8,7 +8,7 @@ import 'score_lab.dart';
 const _sections = [
   (
     'Band scores',
-    'Rhythm computes the inputs from band records. The comparison uses up to 180 recent export dates and excludes conflicting records.',
+    'Ryme computes the inputs from band records. The comparison uses up to 180 recent export dates and excludes conflicting records.',
     [Check.localRecovery, Check.localSleep, Check.localStrain],
   ),
   (
@@ -111,7 +111,7 @@ class _LabViewState extends State<LabView> {
           const Padding(
             padding: EdgeInsets.only(top: 12),
             child: Text(
-              'Keep recording with Rhythm. Imported days cannot validate the independent model.',
+              'Keep recording with Ryme. Imported days cannot validate the independent model.',
               style: body,
             ),
           ),

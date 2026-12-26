@@ -627,7 +627,7 @@ class ChatGptAuth extends ChangeNotifier {
         ..write(ours
             ? '<!doctype html><meta name="viewport" content="width=device-width">'
                 '<p style="font:16px system-ui;margin:2em">Done. You can close '
-                'this page and go back to OpenStrap.</p>'
+                'this page and go back to Ryme.</p>'
             : 'Bad request');
       await req.response.close();
       if (ours) return q;

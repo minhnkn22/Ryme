@@ -887,13 +887,13 @@ class _BandCheckState extends State<BandCheck> {
               WhoopFirmwareWarning(bandFirmware: version),
               const SizedBox(height: 18),
               const Text(
-                'Rhythm is an independent app based on OpenStrap. No affiliation with WHOOP or OpenStrap.',
+                'Ryme is an independent app based on OpenStrap. No affiliation with WHOOP or OpenStrap.',
                 style: body,
               ),
               TextButton(
                 onPressed: () => showLicensePage(
                   context: context,
-                  applicationName: 'Rhythm',
+                  applicationName: 'Ryme',
                 ),
                 child: const Text('Licenses'),
               ),

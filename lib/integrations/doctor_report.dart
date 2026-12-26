@@ -531,7 +531,7 @@ Future<Uint8List> renderDoctorReport(
       '${reportDate(d.generatedAt!)}, ${clock(d.generatedAt!)}'
     else
       genDay == null ? d.generated : reportDate(genDay),
-    if (d.appVersion != null) '\nby OpenStrap ${pdfSafe(d.appVersion!)}',
+    if (d.appVersion != null) '\nby Ryme ${pdfSafe(d.appVersion!)}',
   ].join();
   final from = DateTime.tryParse(d.from), to = DateTime.tryParse(d.to);
   final days = from == null || to == null
@@ -549,7 +549,7 @@ Future<Uint8List> renderDoctorReport(
   final device = <(String, String)>[
     if (d.band != null) ('Band', pdfSafe(d.band!)),
     if (d.firmware != null) ('Band firmware', pdfSafe(d.firmware!)),
-    if (d.appVersion != null) ('App', 'OpenStrap ${pdfSafe(d.appVersion!)}'),
+    if (d.appVersion != null) ('App', 'Ryme ${pdfSafe(d.appVersion!)}'),
   ];
   final trend = {
     'Resting heart rate',
@@ -571,7 +571,7 @@ Future<Uint8List> renderDoctorReport(
       margin: const pw.EdgeInsets.fromLTRB(32, 28, 32, 24),
       footer: (ctx) => reportFooter(
         ctx,
-        left: 'OpenStrap health summary',
+        left: 'Ryme health summary',
         disclaimer:
             'Values come from a consumer wearable and the user\'s own '
             'devices. This is not a diagnosis.',

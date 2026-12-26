@@ -16,7 +16,7 @@ import 'package:openstrap_edge/ui2/sleep_ring_model.dart';
 
 void main() => runApp(
   MaterialApp(
-    title: 'Rhythm · Sample week',
+    title: 'Ryme · Sample week',
     debugShowCheckedModeBanner: false,
     theme: ThemeData.dark().copyWith(
       scaffoldBackgroundColor: sheet,

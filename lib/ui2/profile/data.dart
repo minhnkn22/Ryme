@@ -371,10 +371,10 @@ class _DataScreenState extends State<DataScreen> {
 
     final shared = await Share.shareXFiles([for (final f in paths) XFile(f)],
         subject: switch ((kind, format)) {
-          (_, ExportFormat.encrypted) => 'OpenStrap encrypted backup',
-          ('database', _) => 'OpenStrap database',
-          ('settings', _) => 'OpenStrap settings',
-          _ => 'OpenStrap export',
+          (_, ExportFormat.encrypted) => 'Ryme encrypted backup',
+          ('database', _) => 'Ryme database',
+          ('settings', _) => 'Ryme settings',
+          _ => 'Ryme export',
         },
         sharePositionOrigin: origin);
     // Backed out of the share sheet: nothing was shared, so say nothing.

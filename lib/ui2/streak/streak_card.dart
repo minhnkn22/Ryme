@@ -349,8 +349,8 @@ class _Content extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            _txt('Rhythm', 34, FontWeight.w700),
-            _sub('openstrap.org', 32),
+            _txt('Ryme', 34, FontWeight.w700),
+            _sub('Ryme for iPhone', 32),
           ],
         ),
       ],

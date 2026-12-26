@@ -521,7 +521,7 @@ class ComparisonResults extends StatelessWidget {
         Text(
           report.referenceDays == 0
               ? 'No past dates found. Choose a WHOOP export with physiological cycles or sleeps.'
-              : 'No matching readings. Record a full day with your band in Rhythm and choose an export covering that day. Today, imported results and days with unknown sources are excluded.',
+              : 'No matching readings. Record a full day with your band in Ryme and choose an export covering that day. Today, imported results and days with unknown sources are excluded.',
           style: body,
         ),
       );
@@ -541,7 +541,7 @@ class ComparisonResults extends StatelessWidget {
           const SizedBox(height: 10),
         ],
         const Text(
-          'Dates follow the local morning in each export. Rhythm uses calendar days, so Strain windows may differ. The Sleep dial compares hours versus need with WHOOP Sleep Performance. A matching value cannot establish identical formulas.',
+          'Dates follow the local morning in each export. Ryme uses calendar days, so Strain windows may differ. The Sleep dial compares hours versus need with WHOOP Sleep Performance. A matching value cannot establish identical formulas.',
           style: body,
         ),
       ],
@@ -575,7 +575,7 @@ class _Result extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
               child: Column(
                 children: [
-                  _line('Date', 'Rhythm', 'WHOOP', micro),
+                  _line('Date', 'Ryme', 'WHOOP', micro),
                   // Keep long histories scrollable without building every row.
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 260),

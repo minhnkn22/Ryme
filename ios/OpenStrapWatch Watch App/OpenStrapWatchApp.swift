@@ -1,4 +1,4 @@
-// OpenStrap Watch App — the on-wrist glance for today's readiness, strain and sleep.
+// Ryme Watch App — the on-wrist glance for today's readiness, strain and sleep.
 //
 // Read-only mirror of the phone's derived metrics (received over WCSession by
 // WatchStore). Styled to match the phone app: it spends lib/ui2/theme.dart's
@@ -152,7 +152,7 @@ struct WatchGlanceView: View {
       Text(m.hasData ? String(localized: "No recent data") : String(localized: "No data yet"))
         .font(.system(size: 16, weight: .semibold, design: .rounded))
         .foregroundStyle(p.ink)
-      Text("Open OpenStrap on your iPhone and sync your band.")
+      Text("Open Ryme on your iPhone and sync your band.")
         .font(.system(size: 12))
         .multilineTextAlignment(.center)
         .foregroundStyle(p.inkSoft)

@@ -116,7 +116,7 @@ struct OpenStrapSleepWidgetEntryView: View {
       case .accessoryInline:
         Text(entry.snap.sleep.measured
              ? String(localized: "Slept \(entry.snap.sleep.value)")
-             : "Rhythm · \(entry.snap.sleep.value.lowercased())")
+             : "Ryme · \(entry.snap.sleep.value.lowercased())")
       default: SleepSmallView(snap: entry.snap)
       }
     }

@@ -40,10 +40,10 @@ CONFIG
     # Per-user resigning changes the bundle ID, which breaks the embedded
     # Watch companion. Leave the original build untouched for direct signing.
     rsync -a --exclude='/Watch/' "$app" "$staging/Payload/Runner.app/"
-    (cd "$staging" && zip -qry Rhythm-unsigned.ipa Payload)
-    mv "$staging/Rhythm-unsigned.ipa" build/ios/
-    unzip -tq build/ios/Rhythm-unsigned.ipa
-    echo "Created build/ios/Rhythm-unsigned.ipa. Sign before installing."
+    (cd "$staging" && zip -qry Ryme-unsigned.ipa Payload)
+    mv "$staging/Ryme-unsigned.ipa" build/ios/
+    unzip -tq build/ios/Ryme-unsigned.ipa
+    echo "Created build/ios/Ryme-unsigned.ipa. Sign before installing."
     ;;
   *) echo "Usage: bash tool/iphone.sh [archive|install]" >&2; exit 2 ;;
 esac

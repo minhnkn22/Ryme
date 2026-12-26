@@ -1,4 +1,4 @@
-name: Rhythm iPhone archive
+name: Ryme iPhone archive
 on:
   workflow_dispatch:
 permissions:
@@ -19,6 +19,6 @@ jobs:
       - run: bash tool/iphone.sh archive
       - uses: actions/upload-artifact@v4
         with:
-          name: Rhythm-unsigned
-          path: build/ios/Rhythm-unsigned.ipa
+          name: Ryme-unsigned
+          path: build/ios/Ryme-unsigned.ipa
           if-no-files-found: error

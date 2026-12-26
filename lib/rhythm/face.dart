@@ -35,7 +35,7 @@ const title = TextStyle(
   fontWeight: FontWeight.w700,
 );
 const logo = Text(
-  'R H Y T H M',
+  'R Y M E',
   style: TextStyle(
     fontSize: 14,
     letterSpacing: 1.1,

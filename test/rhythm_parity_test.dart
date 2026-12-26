@@ -225,6 +225,8 @@ void main() {
     const d = '2026-01-01';
     for (final mode in Ranking.values) {
       final s = mode.card(d, 14);
+      expect(s, startsWith('Ryme | '));
+      expect(mode.parse(s.replaceFirst('Ryme', 'Rhythm'), d), 14);
       expect(mode.parse(s, d), 14);
       expect(mode.parse(s, '2026-01-02'), isNull);
       expect(mode.parse(mode.card(d, -1), d), isNull);
@@ -266,7 +268,7 @@ void main() {
     });
   }
   testWidgets(
-    'Rhythm hubs preserve native tabs, Coach and external selection',
+    'Ryme hubs preserve native tabs, Coach and external selection',
     (tester) async {
       final selection = ShellSelection(ShellDomain.today);
       addTearDown(selection.dispose);

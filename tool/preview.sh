@@ -11,6 +11,7 @@ cp -R assets/fonts/Manrope "$out/assets/fonts/"
 sed "s|package:openstrap_edge/||g" tool/demo.dart > "$out/lib/main.dart"
 cp assets/images/icon.png "$out/web/icon.png"
 cp NOTICE.md "$out/web/NOTICE.txt"
+cp docs/rhythm/Ryme-Score-Check.html "$out/web/score-check.html"
 cd "$out"
 cat > pubspec.yaml <<'YAML'
 name: rhythm_preview
@@ -28,10 +29,10 @@ sed -n '/    - family: Manrope/,+11p' ../../pubspec.yaml >> pubspec.yaml
 cat > web/index.html <<'HTML'
 <!doctype html><html lang="en"><head><base href="/"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#101416"><title>Rhythm • Sample week</title>
+<meta name="theme-color" content="#101416"><title>Ryme • Sample week</title>
 <link rel="icon" href="icon.png">
 <style>body{background:#101416;color:#fff;font:600 16px system-ui;margin:0}#wait{height:100vh;display:grid;place-items:center;letter-spacing:.25em}</style></head>
-<body><div id="wait">RHYTHM</div><script>window.addEventListener('flutter-first-frame',()=>document.getElementById('wait')?.remove());</script><script src="flutter_bootstrap.js" async></script></body></html>
+<body><div id="wait">RYME</div><script>window.addEventListener('flutter-first-frame',()=>document.getElementById('wait')?.remove());</script><script src="flutter_bootstrap.js" async></script></body></html>
 HTML
 flutter --no-version-check pub get --offline
 flutter --no-version-check build web --no-pub --release --no-web-resources-cdn --no-wasm-dry-run --pwa-strategy=none

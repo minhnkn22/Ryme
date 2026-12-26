@@ -99,11 +99,16 @@ enum Ranking {
       ? hours(value)
       : '${figure(value, this == Ranking.strain ? 1 : 0)}$unit';
   String card(String date, num value) =>
-      'Rhythm | $date | $label | ${this == Ranking.sleep ? value.round().toString() : figure(value, this == Ranking.strain ? 1 : 0)}${this == Ranking.sleep ? ' min' : unit}';
+      'Ryme | $date | $label | ${this == Ranking.sleep ? value.round().toString() : figure(value, this == Ranking.strain ? 1 : 0)}${this == Ranking.sleep ? ' min' : unit}';
   double? parse(String text, String date) {
-    final parts = text.trim().split(' | ');
+    // Accept pre-rename cards while still validating the entire formatted row.
+    final normalized = text.trim().replaceFirst(
+      RegExp(r'^Rhythm \| '),
+      'Ryme | ',
+    );
+    final parts = normalized.split(' | ');
     if (parts.length != 4 ||
-        parts[0] != 'Rhythm' ||
+        parts[0] != 'Ryme' ||
         parts[1] != date ||
         parts[2] != label) {
       return null;
@@ -120,7 +125,7 @@ enum Ranking {
             }) {
       return null;
     }
-    return card(date, n) == text.trim() ? n : null;
+    return card(date, n) == normalized ? n : null;
   }
 }
 

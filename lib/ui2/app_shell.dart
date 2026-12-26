@@ -1,5 +1,5 @@
 // Keep the four core domain indices stable for existing notifications, guides
-// and live sessions. The dark Rhythm bar exposes Sleep and Activity under
+// and live sessions. The dark Ryme bar exposes Sleep and Activity under
 // More. Its Community and More views live above the selected core domain.
 
 import 'package:flutter/material.dart';
@@ -60,7 +60,7 @@ class AppShell extends StatefulWidget {
 
   final ShellDomain initial;
   final VoidCallback? coach;
-  // Optional dark Rhythm destinations. Preserve ShellDomain indices for
+  // Optional dark Ryme destinations. Preserve ShellDomain indices for
   // existing deep links, restored tabs and the live workout controller.
   final Widget Function(int, ValueChanged<ShellDomain>)? hub;
 

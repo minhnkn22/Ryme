@@ -95,7 +95,7 @@ class LabReport {
     }
     if (lines.isEmpty) return null;
     return [
-      'Rhythm score comparison · all eligible pairs · minimum 5 per row',
+      'Ryme score comparison · all eligible pairs · minimum 5 per row',
       'Only Band rows test independent predictions. No personal corrections applied.',
       ...lines,
     ].join('\n\n');

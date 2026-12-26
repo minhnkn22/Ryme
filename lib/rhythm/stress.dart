@@ -102,7 +102,7 @@ class _StressViewState extends State<StressView> {
                       builder: (c) => AlertDialog(
                         title: const Text('Physiological stress'),
                         content: const Text(
-                          'Rhythm estimates autonomic strain from the distribution of beat intervals over five minutes. The Baevsky stress index is log-scaled to 0–3. Motion, exercise and poor sensor contact can affect it. Gaps are left blank. This is a local estimate and cannot identify your mood or reproduce WHOOP’s proprietary score.',
+                          'Ryme estimates autonomic strain from the distribution of beat intervals over five minutes. The Baevsky stress index is log-scaled to 0–3. Motion, exercise and poor sensor contact can affect it. Gaps are left blank. This is a local estimate and cannot identify your mood or reproduce WHOOP’s proprietary score.',
                         ),
                         actions: [
                           TextButton(
@@ -354,7 +354,7 @@ class _StressViewState extends State<StressView> {
               ),
               const SizedBox(height: 14),
               Text(
-                'Rhythm estimate from beat timing. ${widget.overnight == null ? '' : 'Overnight index  ${figure(widget.overnight)}/100.'}',
+                'Ryme estimate from beat timing. ${widget.overnight == null ? '' : 'Overnight index  ${figure(widget.overnight)}/100.'}',
                 textAlign: TextAlign.center,
                 style: body.copyWith(fontSize: 12, color: subtle),
               ),

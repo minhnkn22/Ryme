@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';connect-src 'none';form-action 'none';base-uri 'none'">
-<title>Rhythm • Score check</title>
+<title>Ryme • Score check</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:dark;--mint:#5ce8c3;--lines:#33454e;--sub:#b3c6cf;--panel:#19272e;--blue:#8fc7f9}
@@ -51,9 +51,9 @@ textarea{border:1px solid var(--lines);border-radius:10px;padding:12px;width:100
 </head>
 <body>
 <main>
-<header><strong>RHYTHM</strong><span>Offline score check</span></header>
+<header><strong>RYME</strong><span>Offline score check</span></header>
 <h1>How close are the formulas?</h1>
-<p>Compare two open estimates with the Sleep Performance and Recovery scores in your own WHOOP export. This first check uses WHOOP’s measurements. It cannot tell you how accurately the band and Rhythm will reproduce those measurements independently.</p>
+<p>Compare two open estimates with the Sleep Performance and Recovery scores in your own WHOOP export. This first check uses WHOOP’s measurements. It cannot tell you how accurately the band and Ryme will reproduce those measurements independently.</p>
 <section class="panel">
 <h2>Choose your cycle history</h2>
 <p>Unzip your WHOOP export and select <code>physiological_cycles.csv</code> with English column names. For 30 Recovery comparisons, aim for at least 60 complete cycles.</p>
@@ -87,7 +87,7 @@ textarea{border:1px solid var(--lines);border-radius:10px;padding:12px;width:100
 <details><summary>View aggregate results without dates</summary><p>Review these numbers before sharing. They omit dates, individual scores and measurements.</p><textarea id="summary" readonly rows="7" aria-label="Aggregate results"></textarea></details>
 </section>
 <details><summary>What this check measures</summary>
-<p><strong>Sleep.</strong> The simple comparison is time asleep divided by need, capped at 100%. The candidate adds a nonlinear response to sleep duration, regularity and efficiency. Both use WHOOP’s reported need. The candidate has no high sleep stress term. The simple comparison is a reference only, since Rhythm computes its own inputs.</p>
+<p><strong>Sleep.</strong> The simple comparison is time asleep divided by need, capped at 100%. The candidate adds a nonlinear response to sleep duration, regularity and efficiency. Both use WHOOP’s reported need. The candidate has no high sleep stress term. The simple comparison is a reference only, since Ryme computes its own inputs.</p>
 <p><strong>Recovery.</strong> The model compares log HRV with medians over the previous 7 and 30 cycles and measures its variability. The first Recovery row uses official Sleep Performance. The second substitutes the sleep estimate. Both still use WHOOP’s HRV and consistency. Color agreement uses red up to 33, yellow from 34 to 66, and green from 67.</p>
 <p><strong>Handling gaps.</strong> This check requires 30 previous exported cycles with valid HRV, and excludes absent or zero consistency instead of assigning a typical value. It orders cycles by start time and skips rows with unusable timestamps or duplicate starts. Missing rows in the export cannot be reconstructed. The selected range affects reporting only. Earlier rows remain available as history. Inputs use the published coefficients without fitting to your file.</p>
 <p><strong>Strain.</strong> The summary CSV lacks a continuous heart rate trace and detailed muscular load. A credible evaluation needs independently recorded heart rate and workout data over the same cycles.</p>
@@ -263,7 +263,7 @@ function show(){
   if(r.n)summary.push('Recovery color agreement '+pct(r.same,r.n)+' • '+r.reverse+' red/green reversals');
   $('summary').value=summary.join('\n');
   $('notes').textContent=run.demo?'These fictional values demonstrate the report only. Choose a CSV to evaluate your own history.':
-    r.n<30?'Fewer than 30 Recovery comparisons. Treat these results as preliminary.':'These estimates still depend on WHOOP’s processed measurements. The next test is to use Rhythm’s readings on the same nights.';
+    r.n<30?'Fewer than 30 Recovery comparisons. Treat these results as preliminary.':'These estimates still depend on WHOOP’s processed measurements. The next test is to use Ryme’s readings on the same nights.';
   for(const x of [...rows].reverse())pushRow('cycles',[x.when,rint(x.sleep),rint(x.est),rint(x.rec),rint(x.recEst)]);
   $('clear').hidden=$('results').hidden=false;
 }
