@@ -320,7 +320,12 @@ void main() {
       setUpAll(() async {
         if (zone == null) return;
         sqfliteFfiInit();
-        databaseFactory = databaseFactoryFfi;
+        // Some Linux Flutter runners crash in the SQLite worker while
+        // ingesting the fixture. Opt in to the same driver on this isolate.
+        // This does not change any input, computation or expected output.
+        databaseFactory = Platform.environment['RHYTHM_SQLITE_INLINE'] == '1'
+            ? databaseFactoryFfiNoIsolate
+            : databaseFactoryFfi;
         await LocalDb.close();
         LocalDb.dbName = 'whoop_freeze_${family}_test.db';
         final dir = await databaseFactory.getDatabasesPath();

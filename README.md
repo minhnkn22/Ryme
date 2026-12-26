@@ -61,6 +61,12 @@ bash tool/preview.sh
 python3 -m http.server 3000 --directory build/rhythm_demo/build/web
 ```
 
+For the synthetic 5.0 storage and scoring comparison on Linux, use the following command. The default SQLite worker crashed on the Cloud runner during fixture ingestion for both generations. The 5.0 comparison passed using the single-isolate driver against the unchanged UTC fixture. The test harness also logged unavailable automatic nap logging. It explicitly confirms its test nap. This check does not establish real-device sync, automatic nap logging or agreement with WHOOP.
+
+```sh
+TZ=UTC RHYTHM_SQLITE_INLINE=1 flutter test --timeout 8m test/whoop_freeze_golden_test.dart --plain-name 'gen5 freeze'
+```
+
 The demo runs in a separate package containing only presentation files and a synthetic week. Journal notes live in memory until reload. Native-only controls show explanations. For upstream developer notes see [UPSTREAM.md](UPSTREAM.md). Upstream documentation, support links, download badges and release automation refer to the original project.
 
 Rhythm changes are licensed under the [GNU AGPL v3](LICENSE). See [NOTICE](NOTICE), [NOTICE.md](NOTICE.md) and [TRADEMARKS.md](TRADEMARKS.md). Preserve notices and provide corresponding source when distributing as required by the license.
