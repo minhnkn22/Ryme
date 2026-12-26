@@ -1,3 +1,5 @@
+import '../../rhythm/native.dart' show RhythmHome;
+import '../../rhythm/face.dart' show sky;
 import 'package:flutter/foundation.dart'
     show DiagnosticPropertiesBuilder, DoubleProperty, ValueListenable;
 import '../skeleton/load_memory.dart';
@@ -2859,6 +2861,7 @@ Future<Map<String, dynamic>?> _heartOf(LocalRepository repo, String day) async {
 }
 
 class HomeScreen extends StatefulWidget {
+  final bool rhythm;
   /// Injected only by goldens; production always loads.
   final HomeData? data;
 
@@ -2877,7 +2880,7 @@ class HomeScreen extends StatefulWidget {
   final DateTime? now;
 
   const HomeScreen(
-      {super.key, this.data, this.hour, this.workoutLive, this.now,
+      {super.key, this.data, this.hour, this.workoutLive, this.now, this.rhythm = false,
   });
 
   @override
@@ -3372,6 +3375,45 @@ class _HomeScreenState extends State<HomeScreen>
     // Above the greeting, not below it: if the app had to rebuild the database
     // to start, that outranks anything else this screen has to say today.
     final rebuilt = dbRebuiltCard(dbRebuildOf(c), l);
+
+    // Retain the full breakdown for Vitals only and light mode. A loading
+    // placeholder must never be mistaken for a day of missing measurements.
+    if (widget.rhythm && p.dark && !VitalsOnlyMode.instance.on && !failed) {
+      final day = _day ?? todayLabel(widget.now);
+      if (mask) {
+        return DecoratedBox(
+          decoration: sky,
+          child: _refreshable(ListView(children: [
+            const SizedBox(height: S.x8),
+            Center(child: Text(prettyDay(day, l), style: F.t2.copyWith(color: p.ink))),
+            const SizedBox(height: S.x5),
+            const Slow(section: HomeSection.core, child: SizedBox(height: S.x16)),
+          ])),
+        );
+      }
+      return DecoratedBox(
+        decoration: sky,
+        child: _refreshable(RhythmHome(
+          day: day,
+          data: d,
+          days: _days,
+          goDay: _goDay,
+          loading: _model.loading,
+          notices: [
+            ?rebuilt,
+            ...?_bodyWatch(c, d, todayLabel(widget.now)),
+            const _RecoveryStallCard(),
+            if (bare && isToday) _bareStatusCard(c, d, l, pastDay: false)
+            else if (isToday) ...[
+              ?_phaseStatusCard(c, l),
+              const DetectedActivitiesCard(),
+              const TelemetryNotice(),
+            ],
+            ?stale,
+          ],
+        )),
+      );
+    }
 
     return _refreshable(ListView(padding: pad, children: [
       if (rebuilt != null) ...[const SizedBox(height: S.x3), rebuilt],

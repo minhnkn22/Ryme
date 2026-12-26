@@ -1,111 +1,66 @@
-<img width="2560" height="1280" alt="image" src="https://github.com/user-attachments/assets/4b5c5f1c-8d18-415c-9d8d-489f467de4c1" />
+# Rhythm for iPhone
 
+Rhythm is a personal fork of [OpenStrap Edge](https://github.com/OpenStrap/edge/tree/f1bfd8dd88ab9babca7c787951ece4001fd91551), based on version 0.14.0+86. It runs on-device and is independent of WHOOP and OpenStrap. The app needs no WHOOP account or hosted backend for its own calculations. Actual data access depends on the band and its firmware.
 
-No subscription, no fees, private by default.
+**Before cancelling anything**, export your WHOOP data and check the band. OpenStrap reports that some 5.0 firmware can connect but withhold readings, including reports about 50.43.1.0 and 50.43.2.0. [Check the compatibility notes](https://github.com/OpenStrap/edge#whoop-firmware-compatibility). A successful test during membership cannot establish what the device will send after membership expires. Rhythm cannot issue membership tokens or change the band's restrictions.
 
-<a href="https://trendshift.io/repositories/51733?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-51733" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/51733" alt="OpenStrap%2Fedge | Trendshift" width="250" height="55"/></a>
+<img src="docs/rhythm/dashboard.png" width="248" alt="Sample daily dashboard"> <img src="docs/rhythm/recovery.png" width="248" alt="Sample recovery breakdown">
 
-[![Download for Android](https://img.shields.io/badge/Android-Download%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/OpenStrap/edge/releases/latest)
-[![Download on TestFlight](https://img.shields.io/badge/iOS-TestFlight-0D96F6?style=for-the-badge&logo=apple&logoColor=white)](https://testflight.apple.com/join/2BVSwq65)
+These screenshots use fictional readings from the web demo. The iPhone entry point uses the local repository and never imports the demo.
 
-As featured in [Hackaday](https://hackaday.com/2026/07/15/making-a-locked-down-wearable-work-without-a-subscription/) and [Adafruit](https://blog.adafruit.com/2026/07/15/openstrap-edge-makes-a-whoop-4-0-band-useful-without-a-subscription/).
+## Check your band first
 
-| <img src="screenshots/today.png" width="160" alt="Today"> | <img src="screenshots/health.png" width="160" alt="Health"> | <img src="screenshots/sleep.png" width="160" alt="Sleep"> | <img src="screenshots/heart-rate.png" width="160" alt="Resting heart rate"> | <img src="screenshots/workout.png" width="160" alt="Workout"> |
-|:--:|:--:|:--:|:--:|:--:|
-| Today | Health | Sleep | Heart rate | Workout |
+1. If you want to check compatibility before building, the [upstream TestFlight listing](https://testflight.apple.com/join/2BVSwq65) is for unmodified OpenStrap. Availability varies. The fork has its own storage. Make a local backup before changing apps.
+2. Use one app at a time for Bluetooth. In Rhythm, pair your 5.0 through onboarding. Allow Bluetooth and complete any iOS pairing prompt. You can also import a WHOOP ZIP from Files. Keep that archive private.
+3. Tap the battery or watch at the top right of Home to open **Band check**. The page shows the connected band's firmware, the current heart rate and the last stored record time. Wear the band and check that the reading changes. A sample over 10 seconds old is withheld. Tap **Manage devices** for pairing and diagnostics.
+4. Pull down on Home. Confirm that the record time advances, leave the phone away from the band for a while, then reconnect and check that history fills in. Check a full night the following morning. If the endpoint stays stuck, do not rely on the app for continuous tracking.
+5. New users can see blank scores while a baseline forms. This is different from a missing stream. Check the record time before interpreting a blank score.
 
-## Devices
+## Build for iPhone
 
-**Supported:** WHOOP 4.0, 5.0, MG, subject to the [firmware restrictions below](#whoop-firmware-compatibility), polar loop.
+The source archive contains the Flutter project. There is no pre-signed app. Use Flutter **3.41.6** with its bundled Dart, CocoaPods, Xcode with the required iOS and watchOS SDKs, and a physical iPhone. Upstream builds with Xcode 27.1 or newer. Run commands from the extracted directory.
 
-**Being built:** Oura Ring, Garmin, Pebble, Colmi, Ultrahuman, Mi Band and more.
+**Direct install on a Mac** uses a signing team with access to App Groups and HealthKit. In Xcode, sign into your account. Use your own unique bundle identifier and team, register the app group and link your phone. Use Developer Mode on the phone if prompted.
 
-Full feature list: [docs/FEATURES.md](docs/FEATURES.md).
-
-## WHOOP firmware compatibility
-
-Research checked on **November 9, 2026**. These are community observations, not a
-complete list of affected firmware versions.
-
-| Device / firmware | Evidence |
-|---|---|
-| WHOOP 5.0, **50.43.1.0** | A [November 7 OpenStrap report](https://github.com/OpenStrap/edge/issues/673) describes successful Bluetooth connections and command replies, but no history or live HR. Data resumed after the official app installed a WHOOP-signed membership token. |
-| WHOOP 5.0 / MG, **50.43.2.0** | A [November 3 NOOP report](https://github.com/ryanbr/noop/issues/2890#issuecomment-6614654919) describes history stopping after the update while live HR and beat timing still worked. This is a reported sync failure; its token-related cause has not been established. |
-| WHOOP MG, **50.42.1.0** | A [November 1 report](https://github.com/ryanbr/noop/issues/2890) records certificate commands and a 45-day certificate counter. It does not establish when enforcement began. |
-| WHOOP 4.0 | These reports do not establish that the same signed-token restriction affects 4.0. Avoid reconnecting it to the official app too if you want to preserve open-source compatibility. |
-
-The 50.43.1.0 report describes a device-bound token signed by WHOOP using ES256,
-a public/private-key signature scheme. The band checks WHOOP's signature;
-creating your own key pair cannot produce a token it will accept. The reported
-failure occurs after Bluetooth connects, when the band withholds sensor data.
-The reporter's token lasted about 45 days, but what happens at expiry or when
-membership ends remains unverified. OpenStrap cannot mint or renew these tokens.
-
-**Release timing:** [users reported receiving 50.43.1.0 on October 19,
-2026](https://www.reddit.com/r/whoop/comments/1xa1r58/firmware_update_available_504310/).
-[WHOOP's release-notes page](https://support.whoop.com/s/article/WHOOP-5-0-MG-Firmware-Release-Notes?language=en_US)
-is dated October 26, 2026 and lists 50.43.2.0 as current. WHOOP says updates are
-automatic and phased, but provides no release date for each version or mention
-of this restriction. **The exact rollout start and first enforcing version are
-unknown.** October 19 establishes that 50.43.1.0 was available by then; October 26
-is the page date, not a confirmed firmware release date.
-
-If your band has already updated, the version alone does not prove it is locked.
-If you plan to switch to OpenStrap later, keep your band off the official WHOOP
-app in the meantime. We are working on a solution, but no fix is available yet.
-These reports do not establish a reliable downgrade.
-
-## Support
-
-OpenStrap has no company, no subscription and no paywall behind it. If it's useful to
-you, a tip helps keep it going.
-
-**Bitcoin**
-
-```
-bc1qvtcch38dcwp967ar764uu6eetw7tf907844wfq
+```sh
+flutter doctor -v
+flutter devices
+TEAM_ID=YOURTEAMID BUNDLE_ID=com.yourname.rhythm DEVICE_ID=YOUR_IPHONE_ID bash tool/iphone.sh install
 ```
 
-**EVM** (Ethereum, Base, Arbitrum, Optimism, Polygon)
+The script creates an ignored local signing file when none exists. To configure signing manually open ios/Runner.xcworkspace after dependency setup. Use the same team for Runner, the widget and Watch targets. The group is group.YOUR_BUNDLE_ID. The widget suffix is .OpenStrapWidget and the Watch suffix is .watchkitapp. The public defaults are placeholders. No Firebase project, API keys or .env file are required.
 
+**Unsigned archive** on a Mac runs with `bash tool/iphone.sh archive`. Alternatively, run the manual **Rhythm iPhone archive** workflow in your own GitHub repository with a compatible macOS runner. It uploads a private workflow artifact when run in a private repository. Check runner availability and billing before use. The script writes build/ios/Rhythm-unsigned.ipa. It omits the Watch companion from the archive and does not sign it. An IPA must be signed before installation. Personal Team provisioning is short-lived and capabilities including App Groups or HealthKit may be unavailable. See [Apple's account limits](https://developer.apple.com/help/account/basics/about-your-developer-account/).
+
+## Using Rhythm
+
+The default dark dashboard is in English. Tap the center date to jump to a recorded day, or the side arrows to move between days. Each dial opens a breakdown. The bottom link on the breakdown drills into the underlying trend, stages or zones. The plus menu starts or logs workouts, opens your journal and sets alarms. Daily Outlook links to the original advanced dashboard. The Sleep, Activity and Health tabs keep the upstream workflows. Light mode and Vitals only keep the original home layout.
+
+The base app supports Apple Health, data backup and import, journal correlations and workouts. Optional coach integrations may transmit data or cost money if enabled. See [privacy details](PRIVACY.md) before enabling any integrations. Use a local model or leave Coach unconfigured if you want to avoid API charges. The new dashboard and band check add no network requests.
+
+## How the scores work
+
+The app keeps the existing [protocol package](https://github.com/OpenStrap/protocol/tree/32b5604cba7295aecb643c2d1105d50f0f89b8a6) and [analytics package](https://github.com/OpenStrap/analytics/tree/4011a04b7d94e563f3143d8c5adf99896443f4e9) pinned by commit. The derivation pipeline in lib/compute/onehz_pipeline.dart uses local, versioned results. These estimates are not validated equivalents of WHOOP's proprietary scores.
+
+| Display | Meaning |
+| --- | --- |
+| Sleep | Time asleep divided by learned sleep need. The ring stops at one full turn. Without a target the number shows hours and minutes. WHOOP's [multi-factor Sleep Performance](https://support.whoop.com/s/article/WHOOP-Sleep?language=en_US) also considers consistency, efficiency and sleep stress. |
+| Recovery | OpenStrap's 0–100 readiness composite. Eligible inputs include log RMSSD, overnight resting heart rate, respiration and settled temperature. The pinned model requires a 14-night baseline per qualifying signal, at least two inputs and sufficient combined weight. Colors use OpenStrap's thresholds. |
+| Strain | Accumulated training impulse above quiet baseline, logarithmically mapped onto 0–21. It is not the sum of activity scores. |
+| Health monitor | Counts three measured vital signs. “Recorded” describes availability, not whether a reading is normal. |
+| Stress monitor | Overnight Baevsky index score on a 0–100 scale. This is distinct from live stress. No reading is estimated from recovery. |
+
+The new screens cover the daily dashboard, three dial breakdowns, monitor summaries, day navigation and band check. Additional screens are inherited from OpenStrap. This does not include WHOOP's subscription services, social network, lab services or a matching Healthspan model. Wrist estimates are for fitness use only.
+
+## Development
+
+```sh
+flutter pub get
+flutter test test/rhythm_test.dart
+bash tool/preview.sh
+python3 -m http.server 3000 --directory build/rhythm_demo/build/web
 ```
-0x8310C89393366b7eBCD47ABa82e1dfB5ECeFFbD9
-```
 
-## Community
+The demo runs in a separate package containing only presentation files and a synthetic week. Journal notes live in memory until reload. Native-only controls show explanations. For upstream developer notes see [UPSTREAM.md](UPSTREAM.md). Upstream documentation, support links, download badges and release automation refer to the original project.
 
-[Discord](https://discord.gg/dUXds5MWkd) · [Reddit](https://www.reddit.com/r/OpenStrap/)
-
-## Guides
-
-- [Development: build and run from source](docs/DEVELOPMENT.md)
-- [Features](docs/FEATURES.md)
-- [iOS installation](guides/IOS_INSTALLATION.md)
-- [iOS sideload](guides/IOS_SIDELOAD.md)
-- [iOS Shortcuts](guides/IOS_SHORTCUTS.md)
-- [Apple Watch setup](guides/WATCH_SETUP.md)
-- [AI coach](guides/AI_COACH.md)
-- [Tasker integration](guides/TASKER_INTEGRATION.md)
-- [Buzz meanings](guides/BUZZ_MEANINGS.md)
-- [Writing a device adapter](docs/ADAPTERS.md)
-
-## Contributing
-
-Bug reports from real devices are the most useful thing you can send. PRs are welcome;
-read [CONTRIBUTING.md](CONTRIBUTING.md) first, which covers which repo a change belongs
-in. Security issues go through
-[SECURITY.md](SECURITY.md).
-
-## Privacy
-
-Everything stays on your phone unless you opt in. Details in [PRIVACY.md](PRIVACY.md).
-
-## Disclaimer
-
-OpenStrap is independent and not affiliated with or endorsed by WHOOP, Oura, Garmin or
-any device maker. Product names are trademarks of their owners and are used only to
-describe compatibility.
-
-## License
-
-AGPL-3.0. See [LICENSE](LICENSE). The OpenStrap name and logo: [TRADEMARKS.md](TRADEMARKS.md).
+Rhythm changes are licensed under the [GNU AGPL v3](LICENSE). See [NOTICE](NOTICE), [NOTICE.md](NOTICE.md) and [TRADEMARKS.md](TRADEMARKS.md). Preserve notices and provide corresponding source when distributing as required by the license.

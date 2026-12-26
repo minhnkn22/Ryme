@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../l10n/app_localizations.dart';
+import '../rhythm/dashboard.dart' show RhythmBar;
 import 'grammar.dart';
 import 'theme.dart';
 
@@ -60,6 +61,7 @@ class AppShell extends StatefulWidget {
   final Widget Function(BuildContext context, ShellDomain domain) builder;
 
   final ShellDomain initial;
+  final VoidCallback? coach;
 
   /// Notified on every tab change, including a re-tap of the current tab
   /// (which domains conventionally use to scroll to top) and a return via Back.
@@ -81,6 +83,7 @@ class AppShell extends StatefulWidget {
     super.key,
     required this.builder,
     this.initial = ShellDomain.today,
+    this.coach,
     this.onSelect,
     this.banner,
     this.selection,
@@ -206,7 +209,11 @@ class _AppShellState extends State<AppShell> {
             ],
           ),
         ),
-        bottomNavigationBar: _TabBar(current: _current, onTap: _select),
+        bottomNavigationBar: widget.coach != null && p.dark
+            ? RhythmBar(index: _current.index,
+                select: (i) => _select(ShellDomain.values[i]),
+                coach: widget.coach!)
+            : _TabBar(current: _current, onTap: _select),
       ),
     );
   }

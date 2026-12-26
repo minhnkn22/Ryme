@@ -36,6 +36,7 @@ import 'ui2/screens/calm_breathing.dart';
 import 'ui2/screens/what_changed.dart';
 import 'ui2/screens/health_screen.dart';
 import 'ui2/screens/home_screen.dart';
+import 'ui2/screens/coach.dart';
 import 'ui2/screens/journal_compose.dart';
 import 'ui2/screens/log_workout.dart';
 import 'ui2/screens/detected_activities.dart';
@@ -220,7 +221,7 @@ class _OpenStrapAppState extends State<OpenStrapApp> with WidgetsBindingObserver
       child: GuideDimScope(controller: _guideRunner.dim, child: MaterialApp(
       scrollBehavior: const GuideScrollBehavior(),
       navigatorKey: _navigatorKey,
-      title: 'OpenStrap',
+      title: 'Rhythm',
       debugShowCheckedModeBanner: false,
       // The palette is the design system's, the CHOICE is still the user's.
       theme: buildTheme(Brightness.light),
@@ -427,7 +428,7 @@ class _InitFailed extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('OpenStrap could not start',
+                Text('Rhythm could not start',
                     style: F.t2.copyWith(color: p.ink)),
                 const SizedBox(height: 8),
                 Text(
@@ -740,6 +741,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
     final live = context.select<AppState, bool>((a) => a.activeWorkout != null);
     return AppShell(
       initial: _domain,
+      coach: () => go(context, const CoachScreen()),
       selection: _selection,
       banner: live ? const _LiveSessionBar() : null,
       onSelect: (d) {
@@ -751,7 +753,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
         _selection.value = d;
       },
       builder: (c, d) => switch (d) {
-        ShellDomain.today => const HomeScreen(),
+        ShellDomain.today => const HomeScreen(rhythm: true),
         ShellDomain.sleep => const SleepTab(),
         ShellDomain.activity => const WorkoutScreen(),
         ShellDomain.health => const HealthScreen(),

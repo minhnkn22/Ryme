@@ -1,0 +1,453 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'day.dart';
+
+const sheet = Color(0xff101416),
+    tile = Color(0xff212629),
+    subtle = Color(0xffabb5bd),
+    white = Colors.white;
+const sky = BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    stops: [0, .38, 1],
+    colors: [Color(0xff29353d), sheet, sheet],
+  ),
+);
+const curve = BorderRadius.all(Radius.circular(18));
+const micro = TextStyle(
+  fontSize: 11,
+  letterSpacing: 1.1,
+  fontWeight: FontWeight.w800,
+  color: white,
+);
+const body = TextStyle(
+  fontSize: 15,
+  height: 1.34,
+  color: Color(0xffe0e5e9),
+  fontWeight: FontWeight.w500,
+);
+const title = TextStyle(
+  fontSize: 20,
+  color: white,
+  fontWeight: FontWeight.w700,
+);
+const logo = Text(
+  'R H Y T H M',
+  style: TextStyle(
+    fontSize: 14,
+    letterSpacing: 1.1,
+    fontWeight: FontWeight.w800,
+    fontStyle: FontStyle.italic,
+    color: white,
+  ),
+);
+
+class Panel extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? tap;
+  final Color color;
+  final EdgeInsetsGeometry padding;
+  const Panel(
+    this.child, {
+    super.key,
+    this.tap,
+    this.color = tile,
+    this.padding = const EdgeInsets.all(17),
+  });
+  @override
+  Widget build(BuildContext context) => Material(
+    color: color,
+    borderRadius: curve,
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: tap,
+      child: Padding(padding: padding, child: child),
+    ),
+  );
+}
+
+class Dial extends StatelessWidget {
+  final Score score;
+  final bool big;
+  final num? target;
+  final VoidCallback? onTap;
+  const Dial(
+    this.score, {
+    super.key,
+    this.big = false,
+    this.onTap,
+    this.target,
+  });
+  @override
+  Widget build(BuildContext context) {
+    final muted = score.note == 'Syncing' || score.note == 'Provisional';
+    final ring = AspectRatio(
+      aspectRatio: 1,
+      child: CustomPaint(
+        painter: _Arc(score.fraction, muted ? subtle : score.color, target),
+        child: Center(
+          child: FractionallySizedBox(
+            widthFactor: big ? .70 : .72,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                children: [
+                  if (big) ...[
+                    const Opacity(opacity: .58, child: logo),
+                    const SizedBox(height: 6),
+                  ],
+                  Text.rich(
+                    TextSpan(
+                      text: score.number,
+                      children: [
+                        TextSpan(
+                          text: score.unit,
+                          style: TextStyle(fontSize: big ? 42 : 20),
+                        ),
+                      ],
+                    ),
+                    style: TextStyle(
+                      fontSize: big ? 76 : 32,
+                      fontWeight: FontWeight.w800,
+                      height: 1.12,
+                      letterSpacing: big ? -2 : -.9,
+                      color: muted ? subtle : white,
+                    ),
+                  ),
+                  if (big) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      score.detail.toUpperCase(),
+                      style: micro.copyWith(fontSize: 15),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Semantics(
+      button: onTap != null,
+      label: '${score.detail} ${score.number}${score.unit} ${score.note}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ring,
+            if (!big) ...[
+              const SizedBox(height: 9),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  children: [
+                    Text(score.label.toUpperCase(), style: micro),
+                    const Icon(
+                      LucideIcons.chevronRight,
+                      size: 12,
+                      color: subtle,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (score.note.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(
+                score.note,
+                style: body.copyWith(color: subtle, fontSize: 11),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Arc extends CustomPainter {
+  final double? value;
+  final Color color;
+  final num? target;
+  const _Arc(this.value, this.color, this.target);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero),
+        width = size.width * .065,
+        r = (size.width - width) / 2;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = width
+      ..color = const Color(0xff353e43);
+    canvas.drawCircle(c, r, paint);
+    if (value != null && value! > 0) {
+      paint
+        ..color = color
+        ..strokeCap = StrokeCap.round;
+      final angle = 2 * math.pi * value!.clamp(0, 1);
+      if (value! >= .999) {
+        canvas.drawCircle(c, r, paint);
+      } else {
+        canvas.drawArc(
+          Rect.fromCircle(center: c, radius: r),
+          -math.pi / 2 + width * .45 / r,
+          math.max(.001, angle - width * .9 / r),
+          false,
+          paint,
+        );
+      }
+    }
+    if (target != null && target! > 0 && target! <= 21) {
+      final a = 2 * math.pi * target! / 21 - math.pi / 2;
+      final dir = Offset(math.cos(a), math.sin(a));
+      canvas.drawLine(
+        c + dir * (r - width * .55),
+        c + dir * (r + width * .55),
+        paint
+          ..color = white
+          ..strokeCap = StrokeCap.butt
+          ..strokeWidth = width * .22,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Arc old) =>
+      value != old.value || color != old.color || target != old.target;
+}
+
+class Metrics extends StatelessWidget {
+  const Metrics(this.rows, {super.key, this.footer});
+  final List<Stat> rows;
+  final String? footer;
+  @override
+  Widget build(BuildContext c) => Panel(
+    Column(
+      children: [
+        for (final (i, row) in rows.indexed) ...[
+          if (i > 0) const Divider(height: 1, color: Colors.white12),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Row(
+              children: [
+                Icon(row.$1, size: 19, color: subtle),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    row.$2.toUpperCase(),
+                    style: micro.copyWith(letterSpacing: .7),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(row.$3, style: title.copyWith(fontSize: 17)),
+              ],
+            ),
+          ),
+        ],
+        if (footer != null)
+          Panel(
+            Text(footer!, style: body.copyWith(fontSize: 12, color: subtle)),
+            padding: const EdgeInsets.all(11),
+            color: sheet,
+          ),
+      ],
+    ),
+    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+  );
+}
+
+class Breakdown extends StatelessWidget {
+  final Score score;
+  final DayReadings data;
+  final String date;
+  final VoidCallback onMore;
+  const Breakdown({
+    super.key,
+    required this.score,
+    required this.data,
+    required this.date,
+    required this.onMore,
+  });
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: sheet,
+    body: Container(
+      decoration: sky,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 36),
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const BackButton(color: white),
+                Text(date.toUpperCase(), style: micro),
+                IconButton(
+                  tooltip: 'About this score',
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: Text(score.detail),
+                      content: Text(
+                        '${score.explanation}\n\nLocal estimates from OpenStrap analytics. These are not official WHOOP scores or medical advice.',
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(c),
+                          child: const Text('Done'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  icon: const Icon(LucideIcons.info, color: subtle),
+                ),
+              ],
+            ),
+            const SizedBox(height: 19),
+            Center(
+              child: FractionallySizedBox(
+                widthFactor: .72,
+                child: Dial(
+                  score,
+                  big: true,
+                  target: score.route == Destination.strain
+                      ? data.target
+                      : null,
+                ),
+              ),
+            ),
+            const SizedBox(height: 26),
+            Metrics(
+              score.stats,
+              footer: switch (score.route) {
+                Destination.sleep =>
+                  'Sleep stages are estimates from wrist data.',
+                Destination.recovery =>
+                  'Compared with your personal baseline when available.',
+                _ => 'Zone durations are hours and minutes.',
+              },
+            ),
+            const SizedBox(height: 16),
+            DecoratedBox(
+              decoration: const BoxDecoration(
+                borderRadius: curve,
+                gradient: LinearGradient(
+                  colors: [Color(0xff8d71df), Color(0xff4988b2)],
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(1),
+                child: Panel(
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(score.explanation, style: body),
+                      const SizedBox(height: 16),
+                      Text(
+                        'EXPLORE MY ${score.label.toUpperCase()}  →',
+                        style: micro.copyWith(color: ice),
+                      ),
+                    ],
+                  ),
+                  color: sheet,
+                  tap: onMore,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class PulsePlot extends StatelessWidget {
+  final List<double?> samples;
+  final int? midnight;
+  const PulsePlot(this.samples, this.midnight, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final values = samples.whereType<double>();
+    if (values.isEmpty || midnight == null) return const SizedBox.shrink();
+    final low = values.reduce(math.min), high = values.reduce(math.max);
+    return Column(
+      children: [
+        Row(
+          children: [
+            const Icon(LucideIcons.heartPulse, size: 17, color: red),
+            const SizedBox(width: 8),
+            const Expanded(child: Text('HEART RATE', style: micro)),
+            Text(
+              '${low.round()}–${high.round()} bpm',
+              style: body.copyWith(color: subtle, fontSize: 13),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          height: 84,
+          child: CustomPaint(painter: _Pulse(samples, low, high)),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (int i = 0; i <= 4; i++)
+              Text(
+                '${DateTime.fromMillisecondsSinceEpoch((midnight! + samples.length * 15 * i) * 1000).hour.toString().padLeft(2, '0')}h',
+                style: micro.copyWith(color: subtle, fontSize: 10),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _Pulse extends CustomPainter {
+  final List<double?> samples;
+  final double low, high;
+  const _Pulse(this.samples, this.low, this.high);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final line = Paint()
+      ..strokeWidth = 1
+      ..color = Colors.white10;
+    for (int i = 0; i <= 4; i++) {
+      canvas.drawLine(
+        Offset(size.width * i / 4, 0),
+        Offset(size.width * i / 4, size.height),
+        line,
+      );
+    }
+    line
+      ..strokeWidth = 1.45
+      ..strokeCap = StrokeCap.round
+      ..color = ice;
+    Offset? last;
+    for (final (i, v) in samples.indexed) {
+      if (v == null) {
+        last = null;
+        continue;
+      }
+      final next = Offset(
+        i * size.width / samples.length,
+        high == low ? size.height / 2 : size.height * (high - v) / (high - low),
+      );
+      canvas.drawLine(last ?? next, next, line);
+      last = next;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Pulse old) => samples != old.samples;
+}

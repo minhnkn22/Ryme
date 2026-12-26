@@ -7,3 +7,8 @@ License that shipped with them. Everything after it is licensed under the GNU Af
 General Public License version 3 (see LICENSE).
 
 The OpenStrap name and logo are not covered by the code licence. See TRADEMARKS.md.
+
+Rhythm is a modified version based on OpenStrap Edge f1bfd8dd88ab9babca7c787951ece4001fd91551.
+Changes made 2026-12-26 include a new dashboard and metric views, a band data
+check, branding, a sample-data preview, tests and iPhone build tooling.
+Rhythm is not endorsed by OpenStrap or WHOOP. See LICENSE for AGPL-3.0 terms.
