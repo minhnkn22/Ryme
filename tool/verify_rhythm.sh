@@ -12,15 +12,32 @@ dart analyze \
   lib/ui2/screens/workout_screen.dart \
   lib/ui2/app_shell.dart \
   lib/app.dart \
+  lib/data/db.dart \
+  lib/data/db_ryme.dart \
+  lib/data/backup_extras.dart \
+  lib/integrations/whoop_api.dart \
+  lib/integrations/oauth_loopback.dart \
+  lib/state/derive_coordinator.dart \
+  lib/state/prefs.dart \
+  lib/ui2/activity/strength_log_rows.dart \
+  lib/ui2/activity/summary.dart \
   tool/demo.dart \
+  test/rhythm_*_test.dart \
   test/rhythm_test.dart \
-  test/rhythm_open_models_test.dart \
-  test/rhythm_parity_test.dart \
+  test/ryme_store_test.dart \
+  test/whoop_api_test.dart \
+  test/whoop_api_import_test.dart \
+  test/oauth_loopback_port_test.dart \
+  test/readiness_baseline_pollution_test.dart \
   test/band_firmware_display_test.dart
 flutter --no-version-check test --no-pub -j 3 --reporter expanded \
-  test/rhythm_open_models_test.dart \
-  test/rhythm_parity_test.dart \
+  test/rhythm_*_test.dart \
   test/rhythm_test.dart \
+  test/ryme_store_test.dart \
+  test/whoop_api_test.dart \
+  test/whoop_api_import_test.dart \
+  test/oauth_loopback_port_test.dart \
+  test/readiness_baseline_pollution_test.dart \
   test/gen5_decoded_onehz_persistence_test.dart \
   test/gen5_sample_fields_test.dart \
   test/gen5_pairing_filter_test.dart \

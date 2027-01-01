@@ -3,6 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'day.dart';
 import 'face.dart';
+import 'healthspan.dart';
+import 'healthspan_view.dart';
+import 'parity_copy.dart';
+import 'stress.dart' show StressPreviewCard;
+import 'stress_day.dart' show StressDay;
 
 enum ToolPage {
   sleep('Sleep planner', LucideIcons.moon),
@@ -14,7 +19,10 @@ enum ToolPage {
   profile('Profile and settings', LucideIcons.userRound),
   device('Band check', LucideIcons.watch),
   compare('Compare with WHOOP', LucideIcons.arrowLeftRight),
-  data('Data and backups', LucideIcons.database);
+  data('Data and backups', LucideIcons.database),
+  healthspan(ParityCopy.moreHealthspan, LucideIcons.orbit),
+  healthDetails(ParityCopy.moreHealthDetails, LucideIcons.clipboardList),
+  whoop(ParityCopy.moreWhoopAccount, LucideIcons.link2);
 
   final String label;
   final IconData icon;
@@ -36,12 +44,22 @@ class MorePage extends StatelessWidget {
             'TRAINING AND SLEEP',
             [ToolPage.activity, ToolPage.sleep, ToolPage.alarm],
           ),
-          ('WELLNESS', [ToolPage.journal, ToolPage.insights, ToolPage.breath]),
+          (
+            'WELLNESS',
+            [
+              ToolPage.healthspan,
+              ToolPage.healthDetails,
+              ToolPage.journal,
+              ToolPage.insights,
+              ToolPage.breath,
+            ],
+          ),
           (
             'MY ACCOUNT',
             [
               ToolPage.profile,
               ToolPage.device,
+              ToolPage.whoop,
               ToolPage.compare,
               ToolPage.data,
             ],
@@ -81,6 +99,147 @@ class MorePage extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The dark Health tab. Plain inputs only: the app reads them, the preview and
+/// tests make them up.
+class HealthLanding extends StatelessWidget {
+  const HealthLanding({
+    super.key,
+    required this.data,
+    required this.linked,
+    required this.healthspan,
+    required this.stress,
+    required this.open,
+    this.healthspanFailed = false,
+    this.failed = false,
+    this.vitalsOnly = false,
+    this.live,
+    this.onRetry,
+    this.onDetails,
+  });
+
+  /// Null while today is still being read.
+  final DayReadings? data;
+
+  /// True when the band is connected, false when it is not, null without one.
+  final bool? linked;
+
+  /// Null while loading.
+  final Healthspan? healthspan;
+  final bool healthspanFailed, failed, vitalsOnly;
+  final StressDay? stress;
+  final StressPoint? live;
+  final ValueChanged<Destination> open;
+  final VoidCallback? onRetry, onDetails;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = this.data;
+    final (status, tint, icon) = switch (linked) {
+      true => (ParityCopy.statusConnected, mint, LucideIcons.check),
+      false => (ParityCopy.statusOffline, subtle, LucideIcons.chevronRight),
+      null => (ParityCopy.statusNotPaired, subtle, LucideIcons.chevronRight),
+    };
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+      children: [
+        Center(
+          child: Semantics(
+            header: true,
+            child: Text(
+              ParityCopy.healthTitle,
+              style: micro.copyWith(fontSize: 15, letterSpacing: 1.8),
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        Panel(
+          Row(
+            children: [
+              const Icon(LucideIcons.watch, color: subtle, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(status, style: micro.copyWith(fontSize: 13)),
+              ),
+              Icon(icon, color: tint, size: 20),
+            ],
+          ),
+          color: Colors.black,
+          tap: () => open(Destination.device),
+        ),
+        const SizedBox(height: 18),
+        HealthspanHeroCard(
+          data: healthspan,
+          failed: healthspanFailed,
+          vitalsOnly: vitalsOnly,
+          onOpenDetail: () => open(Destination.healthspan),
+          onRetry: onRetry,
+        ),
+        const SizedBox(height: 22),
+        if (failed)
+          Panel(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(ParityCopy.loadErrorRetry, style: body),
+                if (onRetry != null)
+                  TextButton(
+                    onPressed: onRetry,
+                    child: const Text(
+                      ParityCopy.retryAction,
+                      style: TextStyle(color: ice),
+                    ),
+                  ),
+              ],
+            ),
+          )
+        else if (data != null)
+          HealthMonitorCard(data, onTap: () => open(Destination.health)),
+        // Stress is a score, which Vitals only leaves out.
+        if (data != null && !vitalsOnly) ...[
+          const SizedBox(height: 18),
+          StressPreviewCard(
+            day: stress,
+            live: live,
+            onTap: () => open(Destination.stress),
+          ),
+        ],
+        if (onDetails != null) ...[
+          const SizedBox(height: 18),
+          Panel(
+            Column(
+              children: [
+                for (final (i, label) in const [
+                  ParityCopy.moreHealthDetails,
+                  ParityCopy.moreFitnessAge,
+                ].indexed) ...[
+                  if (i > 0) const Divider(height: 1, color: Colors.white10),
+                  ListTile(
+                    title: Text(
+                      label,
+                      style: body.copyWith(
+                        color: white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      LucideIcons.chevronRight,
+                      color: subtle,
+                      size: 17,
+                    ),
+                    onTap: onDetails,
+                  ),
+                ],
+              ],
+            ),
+            padding: EdgeInsets.zero,
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 enum Ranking {

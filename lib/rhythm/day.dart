@@ -3,6 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../ui2/sleep_ring_model.dart';
+import 'muscular_copy.dart';
+import 'parity_copy.dart';
+import 'stress_day.dart' show StressDay;
 
 enum Destination {
   device,
@@ -20,6 +23,7 @@ enum Destination {
   coach,
   plan,
   steps,
+  healthspan,
 }
 
 typedef NightTiming = ({int onset, int wake});
@@ -84,7 +88,20 @@ Color recoveryTint(num? value) {
       : green;
 }
 
+/// A reading against the person's own usual range. [range] is empty when the
+/// edges exist only in a raw sensor unit that must not be shown.
 typedef Comparison = ({String range, int direction});
+
+/// One Health Monitor column. [direction] is null when the reading cannot be
+/// assessed (no reading, or no personal range yet), which is never a pass.
+typedef MonitorColumn = ({IconData icon, String label, int? direction});
+
+/// A provisional Recovery for the dial, with its own locked wording. Plain data
+/// so this file and the web preview never load the store the seed came from.
+typedef SeedDial = ({double score, String note, String explanation});
+
+/// Tonight's alarm as the band knows it. [on] only when the band confirmed it.
+typedef TonightAlarm = ({String? time, String status, bool on});
 
 class DayReadings {
   final num? minutes,
@@ -122,7 +139,38 @@ class DayReadings {
   final double? openTarget, openConsistency, openCoverage;
   final bool extraFailed;
   final SleepStageMin? stages;
+
+  /// Display-only Recovery estimate. Native [recovery] always wins over it.
+  final SeedDial? seed;
+
+  /// The label every seeded figure outside its own dial carries.
+  final String seedTag;
+
+  /// Seeds already published for other days of [week], still eligible today.
+  /// Kept apart from [week] so an estimate never enters a stored series.
+  final Map<String, double> weekSeeds;
+
+  /// Lifting load in points, and [strain] with it added on the same scale.
+  /// Only the dial may show [blended]; [strain] stays cardio for targets.
+  final double? muscularPoints, blended;
+
+  /// False on an imported day: its Strain is not ours to add to.
+  final bool nativeDay;
+  final bool vitalsOnly;
+  final StressDay? stressDay;
+
+  /// Days of the shown week with a saved journal entry; null when unread.
+  final Set<String>? journalDays;
   const DayReadings({
+    this.seed,
+    this.seedTag = ParityCopy.estimateBadge,
+    this.weekSeeds = const {},
+    this.muscularPoints,
+    this.blended,
+    this.nativeDay = true,
+    this.vitalsOnly = false,
+    this.stressDay,
+    this.journalDays,
     this.minutes,
     this.need,
     this.recovery,
@@ -202,6 +250,56 @@ class DayReadings {
   ];
   int get measured =>
       [hrv, resting, respiration, oxygen, temperature].nonNulls.length;
+
+  Comparison? _comparisonAt(int i) =>
+      i < comparisons.length ? comparisons[i] : null;
+
+  /// WHOOP's column order. [comparisons] follows [vitals].
+  List<MonitorColumn> get monitor => [
+    for (final (icon, label, i) in const [
+      (LucideIcons.wind, ParityCopy.colResp, 2),
+      (LucideIcons.droplets, ParityCopy.colSpo2, 3),
+      (LucideIcons.heartPulse, ParityCopy.colRhr, 1),
+      (LucideIcons.activity, ParityCopy.colHrv, 0),
+      (LucideIcons.thermometer, ParityCopy.colTemp, 4),
+    ])
+      (icon: icon, label: label, direction: _comparisonAt(i)?.direction),
+  ];
+  int get assessed => monitor.where((m) => m.direction != null).length;
+  int get withinRange => monitor.where((m) => m.direction == 0).length;
+  String get monitorSummary => ParityCopy.healthMonitorSummary(
+    withinRangeCount: withinRange,
+    assessedCount: assessed,
+    unavailableLabels: [
+      for (final m in monitor)
+        if (m.direction == null) m.label,
+    ],
+  );
+
+  /// The Recovery dial is showing [seed] instead of a native score.
+  bool get seeded =>
+      seed != null &&
+      seed!.score.isFinite &&
+      recovery == null &&
+      !exportedRecovery &&
+      nativeDay &&
+      !provisional &&
+      !sleepPending &&
+      !vitalsOnly;
+
+  /// Lifting may be added to Strain only when nothing else moved the dial: an
+  /// export, an open-model score and a personal shift each rule it out.
+  bool get strainBlends =>
+      muscularPoints != null &&
+      blended != null &&
+      strain != null &&
+      nativeDay &&
+      !vitalsOnly &&
+      !exportedStrain &&
+      _adjust(_baseScores[2]).note.isEmpty;
+
+  /// The Strain dial is showing more than cardio.
+  bool get strainBlended => strainBlends && muscularPoints! > 0;
   bool exported(Destination route) => switch (route) {
     Destination.sleep => performance != null,
     Destination.recovery => exportedRecovery,
@@ -232,16 +330,56 @@ class DayReadings {
     final recoveryLabel = scores[1].number;
     if (openScores.containsKey('strain') ||
         openScores.containsKey('recovery')) {
-      return 'Recovery ${scores[1].number}%. ${strain == null ? '' : 'Strain ${scores[2].number}. '}${rest.trim()}';
+      return 'Recovery $recoveryLabel%. ${strain == null ? '' : 'Strain ${scores[2].number}. '}${rest.trim()}';
     }
     if (target == null) return 'Your recovery is $recoveryLabel%.$rest';
     if (strain != null && strain! >= target!) {
-      return 'Your day strain is ${figure(strain, 1)}, meeting your target of ${figure(target, 1)}.$rest';
+      return 'Your ${strainBlended ? kCardioStrainLabel.toLowerCase() : 'day strain'} is ${figure(strain, 1)}, meeting your target of ${figure(target, 1)}.$rest';
     }
     return 'With $recoveryLabel% recovery, your strain target is ${figure(target, 1)}.$rest';
   }
 
-  List<Score> get scores => [for (final score in _baseScores) _adjust(score)];
+  List<Score> get scores => [
+    for (final score in _baseScores)
+      switch (score.route) {
+        Destination.recovery when seeded => _seeded(score),
+        Destination.strain when strainBlended => _blended(score),
+        _ => _adjust(score),
+      },
+  ];
+
+  Score _seeded(Score s) {
+    final value = seed!.score.clamp(0.0, 100.0);
+    return (
+      label: s.label,
+      detail: s.detail,
+      number: figure(value),
+      unit: '%',
+      fraction: value / 100,
+      color: recoveryTint(value),
+      note: seed!.note,
+      explanation: seed!.explanation,
+      stats: s.stats,
+      route: s.route,
+    );
+  }
+
+  Score _blended(Score s) {
+    final value = blended!;
+    return (
+      label: s.label,
+      detail: s.detail,
+      number: figure(value, 1),
+      unit: s.unit,
+      fraction: value / 21,
+      color: s.color,
+      note: kStrainIncludesMuscularNote,
+      explanation: kStrainBlendExplanation,
+      stats: s.stats,
+      route: s.route,
+    );
+  }
+
   Score _adjust(Score s) {
     final key = s.route.name;
     final open = openScores[key];

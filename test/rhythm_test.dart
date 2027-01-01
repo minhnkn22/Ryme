@@ -115,7 +115,9 @@ void main() {
     final d = readingsOf(home, const DayExtras(oxygen: 98));
     expect(d.measured, 5);
     expect(d.temperature, '+0.2 °C');
-    expect(d.comparisons.map((c) => c?.direction), [1, null, 0]);
+    expect(d.comparisons.map((c) => c?.direction), [1, null, 0, null, null]);
+    expect(d.assessed, 2);
+    expect(d.monitorSummary, contains('1/2 assessed within range'));
     expect(
       readingsOf(const HomeData(), const DayExtras()).vitals.map((v) => v.$3),
       everyElement('—'),

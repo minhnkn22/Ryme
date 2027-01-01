@@ -369,6 +369,8 @@ void main() {
     for (final item in extras.entries) {
       final target = find.text(item.name);
       await tester.scrollUntilVisible(target, 160);
+      // Clear of the strip of small dials pinned over the top of the list.
+      await Scrollable.ensureVisible(tester.element(target), alignment: .5);
       await tester.pumpAndSettle();
       await tester.tap(target);
       await tester.pumpAndSettle();
