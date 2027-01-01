@@ -75,6 +75,10 @@ import 'substrate_archive.dart';
 
 part 'db_input_revisions.dart';
 part 'db_session_ceiling_revisions.dart';
+part 'db_ryme.dart';
+
+/// Reset generation and durable store identity captured before a Ryme write.
+typedef RymeWriteGuard = ({int generation, String identity});
 
 /// The outcome of a database rebuild: why the old file would not open, where it
 /// was parked, and how many rows came back per table.
@@ -1797,6 +1801,7 @@ class LocalDb {
     await _createSessionCeilingRev(db);
     await _createStoreIdentity(db);
     await _createDayCheckpoint(db);
+    await _ldbEnsureRymeTables(db);
     // Views LAST — they depend on metric_series / day_result / baselines / sessions
     // / notifications all existing. DROP+CREATE so a shape change takes effect.
     await _ensureCoachViews(db);
@@ -1829,6 +1834,57 @@ class LocalDb {
       'rev_vec BLOB NOT NULL, state BLOB NOT NULL, night_ref TEXT, '
       'computed_at INTEGER NOT NULL, PRIMARY KEY(day_id, algo_version))');
   }
+
+  // ── Ryme additive storage seams (db_ryme.dart) ─────────────────────────────
+
+  static Future<Map<String, Object?>?> rymeStressDay(String day) async =>
+      _ldbRymeStressDay(await instance, day);
+
+  static Future<void> putRymeStressDay(
+    Map<String, Object?> row, {
+    required RymeWriteGuard guard,
+  }) => _withCommitGate(() async {
+    _refuseAfterReset(guard.generation);
+    await _ldbPutRymeStressDay(await instance, row, guard);
+  });
+
+  static Future<Map<int, int>> rymeInputRevisions(
+    int fromSec,
+    int beforeSec,
+  ) async => _ldbRymeInputRevisions(await instance, fromSec, beforeSec);
+
+  static Future<List<Map<String, Object?>>> rymeSessionsOverlapping(
+    int fromSec,
+    int beforeSec,
+  ) async => _ldbRymeSessionsOverlapping(await instance, fromSec, beforeSec);
+
+  static Future<List<Map<String, Object?>>> rymeWhoopRef({
+    String? from,
+    String? before,
+  }) async => _ldbRymeWhoopRef(await instance, from: from, before: before);
+
+  static Future<void> putRymeWhoopRef(
+    List<Map<String, Object?>> rows, {
+    required RymeWriteGuard guard,
+    bool fillOnly = false,
+  }) => _withCommitGate(() async {
+    _refuseAfterReset(guard.generation);
+    await _ldbPutRymeWhoopRef(await instance, rows, guard, fillOnly: fillOnly);
+  });
+
+  static Future<Map<String, String>> rymeSeeds(
+    String from,
+    String before,
+  ) async => _ldbRymeSeeds(await instance, from, before);
+
+  static Future<String> publishRymeSeed(
+    String day,
+    String json, {
+    required RymeWriteGuard guard,
+  }) => _withCommitGate(() async {
+    _refuseAfterReset(guard.generation);
+    return _ldbPublishRymeSeed(await instance, day, json, guard);
+  });
 
   /// Chunk the disposable blob like substrate_archive: a whole night can
   /// exceed Android's cursor window. A racing replacement fails codec checks.
@@ -11173,151 +11229,195 @@ class LocalDb {
     // migrated in by M3); this stores the readable string under that name
     // rather than renaming a shipped column.
     String? priorityHash,
+    // WHOOP-only conditional commit guard: verifies reset generation, durable
+    // store identity, measured-day absence, and raw/today finalization rules
+    // atomically inside the transaction. Null leaves ordinary callers untouched.
+    RymeWriteGuard? whoopGuard,
+    void Function()? onMeasuredConflict,
   }) async {
-    final db = await instance;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    // THE write seam for the compact curve format. All four callers
-    // (DerivationEngine x2, cloud_import, whoop_import) funnel through here, so
-    // no producer needs to know the wire format exists — upstream code keeps
-    // merging and patching plain [{t,v}] lists in memory. Lossless or no-op:
-    // SeriesCodec leaves anything it cannot encode exactly as it found it.
-    await db.transaction((txn) async {
-      var reviewedPayload = payloadJson;
-      var reviewedSeries = series;
-      if (source == 'band') {
-        final previous = await txn.query('day_result', where: 'day_id = ? AND algo_version <= ?',
-          whereArgs: [dayId, kAlgoVersion], orderBy: 'algo_version DESC', limit: 1);
-        if (previous.isNotEmpty) {
-          // a corrupt stored row must not block replacing it
-          Map<String, dynamic>? old;
-          try {
-            old = Map<String, dynamic>.from(jsonDecode(previous.single['payload_json'] as String) as Map);
-          } catch (_) {}
-          if (old != null) await ActivityStore.preserveLegacyNaps(txn, dayId, old);
+    Future<void> write() async {
+      if (whoopGuard != null) _refuseAfterReset(whoopGuard.generation);
+      final db = await instance;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      var measuredConflict = false;
+      // THE write seam for the compact curve format. All four callers
+      // (DerivationEngine x2, cloud_import, whoop_import) funnel through here, so
+      // no producer needs to know the wire format exists — upstream code keeps
+      // merging and patching plain [{t,v}] lists in memory. Lossless or no-op:
+      // SeriesCodec leaves anything it cannot encode exactly as it found it.
+      await db.transaction((txn) async {
+        var effectiveFinalized = finalized;
+        if (whoopGuard != null) {
+          await _ldbAssertRymeGuard(txn, whoopGuard);
+          final existing = await dayResult(dayId, executor: txn);
+          if (isMeasuredDayRow(existing)) {
+            measuredConflict = true;
+            return;
+          }
+          if (effectiveFinalized) {
+            if (dayId.compareTo(todayLabel()) >= 0) {
+              effectiveFinalized = false;
+            } else {
+              final lo = localDayStartSec(dayId);
+              final hi = localDayEndSec(dayId);
+              if (lo == null || hi == null) {
+                effectiveFinalized = false;
+              } else {
+                final rawRows = await txn.rawQuery(
+                  'SELECT 1 FROM decoded_onehz '
+                  'WHERE rec_ts > 0 AND rec_ts >= ? AND rec_ts < ? '
+                  'AND ${derivableSourceSql()} LIMIT 1',
+                  [lo, hi],
+                );
+                if (rawRows.isNotEmpty) effectiveFinalized = false;
+              }
+            }
+          }
         }
-        final bundle = Map<String, dynamic>.from(jsonDecode(payloadJson) as Map);
-        composeAcceptedNaps(bundle, await ActivityStore.napEdits(txn, dayId),
-            nearbyWindows: await ActivityStore.nextNightWindows(txn, dayId));
-        reviewedPayload = jsonEncode(bundle);
-        reviewedSeries = {...series, 'nap_min': ((bundle['scalars'] as Map?)?['nap_min'] as num?)?.toDouble()};
-      }
-      // Any source that stores a night window, an import included, can take or
-      // hand back a neighbouring day's auto-logged nap credit.
-      Object? incoming;
-      try {
-        incoming = jsonDecode(payloadJson);
-      } catch (_) {}
-      if (incoming is Map) {
-        final replaced = await txn.query('day_result',
-            columns: ['payload_json'],
-            where: 'day_id = ? AND algo_version <= ?',
-            whereArgs: [dayId, kAlgoVersion],
-            orderBy: 'algo_version DESC',
-            limit: 1);
-        Object? before;
-        if (replaced.isNotEmpty) {
-          try {
-            before = jsonDecode(replaced.single['payload_json'] as String);
-          } catch (_) {}
+        var reviewedPayload = payloadJson;
+        var reviewedSeries = series;
+        if (source == 'band') {
+          final previous = await txn.query('day_result', where: 'day_id = ? AND algo_version <= ?',
+            whereArgs: [dayId, kAlgoVersion], orderBy: 'algo_version DESC', limit: 1);
+          if (previous.isNotEmpty) {
+            // a corrupt stored row must not block replacing it
+            Map<String, dynamic>? old;
+            try {
+              old = Map<String, dynamic>.from(jsonDecode(previous.single['payload_json'] as String) as Map);
+            } catch (_) {}
+            if (old != null) await ActivityStore.preserveLegacyNaps(txn, dayId, old);
+          }
+          final bundle = Map<String, dynamic>.from(jsonDecode(payloadJson) as Map);
+          composeAcceptedNaps(bundle, await ActivityStore.napEdits(txn, dayId),
+              nearbyWindows: await ActivityStore.nextNightWindows(txn, dayId));
+          reviewedPayload = jsonEncode(bundle);
+          reviewedSeries = {...series, 'nap_min': ((bundle['scalars'] as Map?)?['nap_min'] as num?)?.toDouble()};
         }
-        await ActivityStore.queueNapsCoveredBy(txn, dayId, incoming,
-            previous: before is Map ? before : null);
-      }
-      final encodedPayload = SeriesCodec.encodePayloadJson(reviewedPayload);
-      await txn.insert('day_result', {
-        'day_id': dayId,
-        'algo_version': algoVersion,
-        'payload_json': encodedPayload,
-        'window_json': windowJson,
-        'computed_at': now,
-        'finalized': finalized ? 1 : 0,
-        'skipped': skipped ? 1 : 0,
-        'partial': partial ? 1 : 0,
-        'rhr': rhr,
-        'rmssd': rmssd,
-        'readiness': readiness,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
-      for (final key in dropSeries) {
-        await txn.delete('metric_series',
-            where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
-        await txn.delete('metric_method',
-            where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
-      }
-      // A `partial` row already doesn't count as "derived" for the raw-pruning
-      // guard (see above) — extend the same caution to the rolling baselines:
-      // don't let a day whose second-half compute failed/timed out overwrite
-      // (or seed, for a brand-new day) the value tomorrow's readiness/illness
-      // baseline reads via metric_series. The next successful (non-partial)
-      // pass writes the real value once it lands.
-      if (!partial) {
-        // [clearIfAbsent]: keys this write OWNS, so absence means "no
-        // longer". PE-1's device night RMSSD exists only on a day an admitted
-        // device's readings produced it; a re-derive that no longer does (the
-        // day now belongs to another wearable, or its readings stopped
-        // passing the gate) takes the old row and its method label with it,
-        // or that device's baseline keeps reading a night it no longer owns.
-        // Only the full derive passes it: a backfill writing one key must not
-        // clear the rest.
-        for (final key in clearIfAbsent) {
-          if (reviewedSeries.containsKey(key)) continue;
+        // Any source that stores a night window, an import included, can take or
+        // hand back a neighbouring day's auto-logged nap credit.
+        Object? incoming;
+        try {
+          incoming = jsonDecode(payloadJson);
+        } catch (_) {}
+        if (incoming is Map) {
+          final replaced = await txn.query('day_result',
+              columns: ['payload_json'],
+              where: 'day_id = ? AND algo_version <= ?',
+              whereArgs: [dayId, kAlgoVersion],
+              orderBy: 'algo_version DESC',
+              limit: 1);
+          Object? before;
+          if (replaced.isNotEmpty) {
+            try {
+              before = jsonDecode(replaced.single['payload_json'] as String);
+            } catch (_) {}
+          }
+          await ActivityStore.queueNapsCoveredBy(txn, dayId, incoming,
+              previous: before is Map ? before : null);
+        }
+        final encodedPayload = SeriesCodec.encodePayloadJson(reviewedPayload);
+        await txn.insert('day_result', {
+          'day_id': dayId,
+          'algo_version': algoVersion,
+          'payload_json': encodedPayload,
+          'window_json': windowJson,
+          'computed_at': now,
+          'finalized': effectiveFinalized ? 1 : 0,
+          'skipped': skipped ? 1 : 0,
+          'partial': partial ? 1 : 0,
+          'rhr': rhr,
+          'rmssd': rmssd,
+          'readiness': readiness,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        for (final key in dropSeries) {
           await txn.delete('metric_series',
               where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
           await txn.delete('metric_method',
               where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
         }
-        final seriesBatch = txn.batch();
-        for (final e in reviewedSeries.entries) {
-          seriesBatch.insert('metric_series', {
-            'date': dayId,
-            'key': e.key,
-            'value': e.value,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
-        }
-        // Whose maths wrote those scalars (see _createMetricSeriesVersion).
-        // REPLACE, not IGNORE: the last pass to write the series is the one
-        // that owns the stamp, including a ROLLED-BACK build writing a lower
-        // version over a higher one — that is the case a MAX() over day_result
-        // gets wrong, and the reason this is a stamp and not a query.
-        //
-        // Inside the same transaction as the values, so the stamp and what it
-        // describes can never disagree. Skipped when the series map is empty:
-        // an empty map wrote nothing, so there is nothing to attribute.
-        if (seriesMethod != null) {
-          for (final key in reviewedSeries.keys) {
-            final m = seriesMethod(key);
-            seriesBatch.insert('metric_method', {
+        // A `partial` row already doesn't count as "derived" for the raw-pruning
+        // guard (see above) — extend the same caution to the rolling baselines:
+        // don't let a day whose second-half compute failed/timed out overwrite
+        // (or seed, for a brand-new day) the value tomorrow's readiness/illness
+        // baseline reads via metric_series. The next successful (non-partial)
+        // pass writes the real value once it lands.
+        if (!partial) {
+          // [clearIfAbsent]: keys this write OWNS, so absence means "no
+          // longer". PE-1's device night RMSSD exists only on a day an admitted
+          // device's readings produced it; a re-derive that no longer does (the
+          // day now belongs to another wearable, or its readings stopped
+          // passing the gate) takes the old row and its method label with it,
+          // or that device's baseline keeps reading a night it no longer owns.
+          // Only the full derive passes it: a backfill writing one key must not
+          // clear the rest.
+          for (final key in clearIfAbsent) {
+            if (reviewedSeries.containsKey(key)) continue;
+            await txn.delete('metric_series',
+                where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
+            await txn.delete('metric_method',
+                where: 'date = ? AND key = ?', whereArgs: [dayId, key]);
+          }
+          final seriesBatch = txn.batch();
+          for (final e in reviewedSeries.entries) {
+            seriesBatch.insert('metric_series', {
               'date': dayId,
-              'key': key,
-              'method': m.method,
-              'family': m.family,
-              'class': m.cls,
+              'key': e.key,
+              'value': e.value,
             }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
-        } else if (reviewedSeries.isNotEmpty) {
-          // No method for these values (a window spanning two straps, or an
-          // unstamped one): the previous writer's class no longer describes
-          // them, and an 'estimated' left behind would hide a real value.
-          await txn.delete('metric_method',
-              where: 'date = ? AND key IN '
-                  '(${List.filled(reviewedSeries.length, '?').join(',')})',
-              whereArgs: [dayId, ...reviewedSeries.keys]);
+          // Whose maths wrote those scalars (see _createMetricSeriesVersion).
+          // REPLACE, not IGNORE: the last pass to write the series is the one
+          // that owns the stamp, including a ROLLED-BACK build writing a lower
+          // version over a higher one — that is the case a MAX() over day_result
+          // gets wrong, and the reason this is a stamp and not a query.
+          //
+          // Inside the same transaction as the values, so the stamp and what it
+          // describes can never disagree. Skipped when the series map is empty:
+          // an empty map wrote nothing, so there is nothing to attribute.
+          if (seriesMethod != null) {
+            for (final key in reviewedSeries.keys) {
+              final m = seriesMethod(key);
+              seriesBatch.insert('metric_method', {
+                'date': dayId,
+                'key': key,
+                'method': m.method,
+                'family': m.family,
+                'class': m.cls,
+              }, conflictAlgorithm: ConflictAlgorithm.replace);
+            }
+          } else if (reviewedSeries.isNotEmpty) {
+            // No method for these values (a window spanning two straps, or an
+            // unstamped one): the previous writer's class no longer describes
+            // them, and an 'estimated' left behind would hide a real value.
+            await txn.delete('metric_method',
+                where: 'date = ? AND key IN '
+                    '(${List.filled(reviewedSeries.length, '?').join(',')})',
+                whereArgs: [dayId, ...reviewedSeries.keys]);
+          }
+          await seriesBatch.commit(noResult: true);
+          if (reviewedSeries.isNotEmpty) {
+            await txn.insert('metric_series_version', {
+              'date': dayId,
+              'algo_version': algoVersion,
+              // The last pass to write the series owns the stamp — provenance
+              // included, so a caller that does not know its own writes NULL
+              // here rather than inheriting the previous writer's claim.
+              'source': source,
+              'device_family': deviceFamily,
+              'coverage_devices': coverageDevices,
+              'priority_hash': priorityHash,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
         }
-        await seriesBatch.commit(noResult: true);
-        if (reviewedSeries.isNotEmpty) {
-          await txn.insert('metric_series_version', {
-            'date': dayId,
-            'algo_version': algoVersion,
-            // The last pass to write the series owns the stamp — provenance
-            // included, so a caller that does not know its own writes NULL
-            // here rather than inheriting the previous writer's claim.
-            'source': source,
-            'device_family': deviceFamily,
-            'coverage_devices': coverageDevices,
-            'priority_hash': priorityHash,
-          }, conflictAlgorithm: ConflictAlgorithm.replace);
-        }
-      }
-    });
+      });
+      if (measuredConflict) onMeasuredConflict?.call();
+    }
+
+    if (whoopGuard != null) {
+      await _withCommitGate(write);
+    } else {
+      await write();
+    }
   }
 
   /// The version a `day_result` read is allowed to serve at most: the algo
@@ -13278,6 +13378,16 @@ class LocalDb {
       await deleteByIn(txn, 'sleep_nap', 'day_id', sorted);
       await deleteByIn(txn, 'activity_suggestions', 'day_id', sorted);
       await deleteByIn(txn, 'activity_review_days', 'day_id', sorted);
+      await deleteByIn(txn, 'ryme_stress_day', 'day', sorted);
+      await deleteByIn(txn, 'ryme_whoop_ref', 'date', sorted);
+      await deleteByIn(txn, 'ryme_seed', 'day', sorted);
+      // Any later seed could have used one of the deleted days in its prior
+      // native or WHOOP history window; invalidate them atomically here.
+      deleted += await txn.delete(
+        'ryme_seed',
+        where: 'day > ?',
+        whereArgs: [sorted.first],
+      );
       // The frozen readiness headline is a cursor, not a day row, so nothing
       // above reaches it. A pin that outlives its day is that day's readiness
       // still on disk, and it would come back on the chart, in the log and
@@ -14206,7 +14316,10 @@ class LocalDb {
         dropHealthCursors: dropHealthCursors,
         progress: progress,
         beforePageCommit: (txn) async {
-          if (!pageCommitted) await _rotateStoreIdentity(txn);
+          if (!pageCommitted) {
+            await _rotateStoreIdentity(txn);
+            await _ldbInvalidateRymeCachesOnRestore(txn);
+          }
           await debugBeforePageCommit?.call(txn);
         },
         onPageCommitted: () {
@@ -14223,7 +14336,9 @@ class LocalDb {
       // first page. Keep the flag local so concurrent merges cannot share it.
       if (pageCommitted) {
         _markStoreReplaced();
-        await (await instance).delete('day_checkpoint');
+        final db = await instance;
+        await db.delete('day_checkpoint');
+        await _ldbInvalidateRymeCachesOnRestore(db);
       }
     }
   }

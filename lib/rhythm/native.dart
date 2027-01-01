@@ -28,9 +28,9 @@ import '../ui2/screens/day_timeline.dart';
 import '../ui2/screens/home_screen.dart';
 import '../ui2/screens/journal_compose.dart';
 import '../ui2/screens/log_workout.dart';
-import '../ui2/activity/catalogue.dart' show activityLibrary, activityByName;
 import 'live_stress.dart';
 import 'rr_history.dart';
+import 'strength_duration.dart';
 import '../ui2/screens/readiness_detail.dart';
 import '../ui2/screens/sleep_detail.dart';
 import '../ui2/screens/workout_screen.dart';
@@ -48,30 +48,7 @@ import 'dashboard.dart';
 import 'day.dart';
 import 'face.dart';
 
-int? strengthDuration(List? sessions, int start, int end) {
-  if (sessions == null) return null;
-  final strength = activityLibrary
-      .firstWhere((g) => g.name == 'Strength')
-      .items;
-  final spans = <(int, int)>[];
-  for (final item in sessions.whereType<Map>()) {
-    if (!strength.contains(activityByName(item['type'] as String?))) continue;
-    final a = item['start_ts'], b = item['end_ts'];
-    if (a is! int || b is! int || b <= a) return null;
-    if (b > start && a < end) {
-      spans.add((a.clamp(start, end), b.clamp(start, end)));
-    }
-  }
-  if (spans.isEmpty) return null;
-  spans.sort((a, b) => a.$1.compareTo(b.$1));
-  int total = 0, cursor = start;
-  for (final (a, b) in spans) {
-    if (b <= cursor) continue;
-    total += b - (a > cursor ? a : cursor);
-    cursor = b;
-  }
-  return (total / 60).round();
-}
+export 'strength_duration.dart' show strengthDuration;
 
 Future<List<TrendDay>> _week(LocalRepository repo, String day) async {
   final from = localDayStartSec(dayLabelBefore(day, 6)!)!,
