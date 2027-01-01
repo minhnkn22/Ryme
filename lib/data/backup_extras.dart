@@ -106,6 +106,8 @@ const Map<String, String> kSecretsNotBackedUp = {
       'credential; connect again on the new phone',
   'lib/integrations/hue.dart': 'Hue bridge link key and certificate pin are '
       'credentials for one bridge; link the bridge again on the new phone',
+  'lib/integrations/whoop_api.dart': 'WHOOP client credentials, OAuth tokens '
+      'and sync cursor stay in secure storage; connect again on the new phone',
 };
 
 /// The app root reloads presentation controllers after AppState adopts prefs.

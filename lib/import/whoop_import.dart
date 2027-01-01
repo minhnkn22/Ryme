@@ -30,6 +30,26 @@ import '../sync/reset_gate.dart';
 import 'import_container.dart';
 import 'journal_csv_import.dart' show parseCsv;
 
+/// A single workout record ready for [WhoopImporter.importRecords].
+typedef WhoopWorkoutRecord = ({
+  int start,
+  int? end,
+  String sport,
+  double? kcal,
+  double? strain,
+  int? maxHr,
+});
+
+/// Outcome of mapping raw WHOOP Developer API v2 JSON collections into
+/// importer-ready day field maps and workout records.
+typedef WhoopApiMappedBatch = ({
+  Map<String, Map<String, dynamic>> days,
+  List<WhoopWorkoutRecord> workouts,
+  String? userId,
+  bool multipleAccounts,
+  DateTime? earliestPendingUtc,
+});
+
 class WhoopImportResult {
   final int days;
   final int workouts;
@@ -195,18 +215,120 @@ class WhoopImporter {
     // earlier file was read stops this batch too.
     final gen = resetGeneration ?? ResetGate.generation;
     final acceptedBeforeReset = !ResetGate.active;
-    return withStorageOperation(() {
+    return withStorageOperation(() async {
       if (!acceptedBeforeReset || ResetGate.changedSince(gen)) {
         throw StateError('The import was cancelled because app data was reset.');
       }
+      final guard = (
+        generation: gen,
+        identity: await LocalDb.storeIdentity(),
+      );
       return _importFiles(
         paths,
         engine: engine,
         profile: profile,
         onProgress: onProgress,
-        resetGeneration: gen,
+        guard: guard,
       );
     });
+  }
+
+  /// Import pre-mapped WHOOP days and workouts (used by the WHOOP Developer
+  /// API v2 client). Shares the same storage lock, measured-day guard,
+  /// reference table writer, workout deduplicator and rollup seam as ZIP
+  /// imports.
+  static Future<WhoopImportResult> importRecords({
+    required Map<String, Map<String, dynamic>> days,
+    required List<WhoopWorkoutRecord> workouts,
+    required String channel,
+    required RymeWriteGuard guard,
+    required bool Function() stillConnected,
+    DerivationEngine? engine,
+    Profile? profile,
+    void Function(int done)? onProgress,
+  }) {
+    return withStorageOperation(() async {
+      await _assertRecordImportGates(guard, stillConnected);
+      // Same hard rule as ZIP imports: a failed raw-day lookup must abort so
+      // raw-bearing days are never finalized.
+      final rawDays = (await LocalDb.decodedRecTsMaxByDay()).keys.toSet();
+      // Fail closed on unreadable deletion history so deleted workouts can
+      // never be resurrected silently.
+      final deletedWorkouts = await deletedWorkoutIds();
+
+      var writtenDays = 0;
+      var writtenWorkouts = 0;
+      var skippedDays = 0;
+
+      try {
+        for (final workout in workouts) {
+          await _assertRecordImportGates(guard, stillConnected);
+          if (await _putWorkout(workout, deletedWorkouts)) {
+            writtenWorkouts++;
+          }
+        }
+        final sortedDates = days.keys.toList()..sort();
+        for (final date in sortedDates) {
+          await _assertRecordImportGates(guard, stillConnected);
+          final fields = days[date]!;
+          switch (await _buildAndWriteDay(
+            date,
+            fields,
+            rawDays,
+            channel: channel,
+            guard: guard,
+          )) {
+            case _DayWrite.written:
+              writtenDays++;
+              onProgress?.call(writtenDays);
+            case _DayWrite.keptExisting:
+              skippedDays++;
+            case _DayWrite.unusable:
+              break;
+          }
+        }
+      } catch (e) {
+        if (writtenDays > 0 || writtenWorkouts > 0 || skippedDays > 0) {
+          throw WhoopPartialImportException(
+            e,
+            WhoopImportResult(writtenDays, writtenWorkouts, skippedDays),
+          );
+        }
+        rethrow;
+      }
+
+      Object? finalizeError;
+      if (engine != null && profile != null) {
+        await _assertRecordImportGates(guard, stillConnected);
+        try {
+          await engine.finalizeImport(profile);
+        } catch (e) {
+          finalizeError = e;
+        }
+      }
+
+      return WhoopImportResult(
+        writtenDays,
+        writtenWorkouts,
+        skippedDays,
+        const [],
+        const {},
+        finalizeError,
+      );
+    });
+  }
+
+  static Future<void> _assertRecordImportGates(
+    RymeWriteGuard guard,
+    bool Function() stillConnected,
+  ) async {
+    _stopIfReset(guard.generation);
+    if (await LocalDb.storeIdentity() != guard.identity) {
+      throw StateError('The import was cancelled because app data changed.');
+    }
+    if (!stillConnected()) {
+      throw StateError('WHOOP was disconnected before the sync finished.');
+    }
   }
 
   static Future<WhoopImportResult> _importFiles(
@@ -214,7 +336,7 @@ class WhoopImporter {
     DerivationEngine? engine,
     Profile? profile,
     void Function(int done)? onProgress,
-    required int resetGeneration,
+    required RymeWriteGuard guard,
   }) async {
     var days = 0, workouts = 0, skipped = 0;
     // Day labels that still have raw 1 Hz substrate on device. An imported
@@ -246,7 +368,7 @@ class WhoopImporter {
           resolved.paths,
           rawDays: rawDays,
           onProgress: onProgress,
-          resetGeneration: resetGeneration,
+          guard: guard,
           days: days,
           workouts: workouts,
           skipped: skipped,
@@ -262,7 +384,7 @@ class WhoopImporter {
       Object? finalizeError;
       if (engine != null && profile != null) {
         try {
-          _stopIfReset(resetGeneration);
+          _stopIfReset(guard.generation);
           await engine.finalizeImport(profile);
         } catch (e) {
           finalizeError = e;
@@ -408,7 +530,7 @@ class WhoopImporter {
     List<String> csvPaths, {
     required Set<String> rawDays,
     void Function(int done)? onProgress,
-    required int resetGeneration,
+    required RymeWriteGuard guard,
     required int days,
     required int workouts,
     required int skipped,
@@ -438,7 +560,7 @@ class WhoopImporter {
     final fileErrors = <String, Object>{};
     try {
       for (final path in csvPaths) {
-      _stopIfReset(resetGeneration);
+      _stopIfReset(guard.generation);
       try {
       final rows = await _readCsv(path);
       if (rows.isEmpty) {
@@ -478,8 +600,14 @@ class WhoopImporter {
       }
     }
     for (final entry in pendingDays.entries) {
-      _stopIfReset(resetGeneration);
-      switch (await _buildAndWriteDay(entry.key, entry.value, rawDays)) {
+      _stopIfReset(guard.generation);
+      switch (await _buildAndWriteDay(
+        entry.key,
+        entry.value,
+        rawDays,
+        channel: 'zip',
+        guard: guard,
+      )) {
         case _DayWrite.written:
           days++;
           onProgress?.call(days);
@@ -613,6 +741,73 @@ class WhoopImporter {
     'effPct',
   ];
 
+  static const _canonicalDayKeys = {
+    'recovery', 'rhr', 'rmssd', 'strain', 'caloriesTotal', 'resp', 'spo2',
+    'skinC', 'asleepMin', 'inBedMin', 'lightMin', 'deepMin', 'remMin',
+    'awakeMin', 'effPct', 'performancePct', 'consistencyPct', 'needMin',
+    'debtMin', 'sleepOnset', 'sleepWake',
+  };
+
+  static const _referenceKeys = {
+    ..._canonicalDayKeys,
+    'steps',
+    'baselineNeedMin',
+    'strainNeedMin',
+    'debtNeedMin',
+    'napCreditMin',
+    'sleepNeeded',
+  };
+
+  /// Pure, isolate-safe extraction of importer-unit reference fields from a
+  /// decoded `day_result` payload map. Returns null unless [payload] is a
+  /// `whoop_export` snapshot. Shared by [mergeWithPriorWhoopImport] and the
+  /// one-shot `ryme_whoop_ref` backfill.
+  static Map<String, dynamic>? extractReferenceFromPayload(
+    Map<String, dynamic>? payload,
+  ) {
+    if (payload == null || payload['source'] != 'whoop_export') return null;
+    Map m(Object? v) => v is Map ? v : const {};
+    final s = m(payload['scalars']);
+    final acct = m(m(m(payload['sleep'])['accounting'])['value']);
+    final win = m(m(m(payload['sleep'])['window'])['value']);
+    num? finite(Object? v) => v is num && v.isFinite ? v : null;
+    num? div(Object? v, int by) {
+      final n = finite(v);
+      return n == null ? null : n / by;
+    }
+    int? sec(Object? ms) {
+      final n = finite(ms);
+      return n == null ? null : n.toInt() ~/ 1000;
+    }
+    final raw = <String, Object?>{
+      'recovery': finite(s['readiness']),
+      'rhr': finite(s['rhr']),
+      'rmssd': finite(s['rmssd']),
+      'strain': finite(s['strain']),
+      'caloriesTotal': finite(s['calories_total']),
+      'resp': finite(s['resp_rate']),
+      'spo2': finite(s['spo2']),
+      'skinC': finite(s['whoop_skin_c']),
+      'performancePct': finite(s['whoop_performance_pct']),
+      'consistencyPct': finite(s['whoop_consistency_pct']),
+      'needMin': finite(s['whoop_need_min']),
+      'debtMin': finite(s['whoop_debt_min']),
+      'asleepMin': finite(s['tst_min']),
+      'inBedMin': div(acct['in_bed_sec'], 60),
+      'lightMin': finite(s['light_min']),
+      'deepMin': finite(s['deep_min']),
+      'remMin': finite(s['rem_min']),
+      'awakeMin': div(acct['wake_sec'], 60),
+      'effPct': finite(s['efficiency']),
+      'sleepOnset': sec(win['onset_ms']),
+      'sleepWake': sec(win['offset_ms']),
+    };
+    return {
+      for (final e in raw.entries)
+        if (e.value != null) e.key: e.value,
+    };
+  }
+
   /// [f] with its nulls filled from a prior WHOOP import's day_result row.
   /// Sleep fields carry over only as a group, and only when [f] has no sleep
   /// of its own, so two files' stage numbers never mix into one night.
@@ -620,14 +815,10 @@ class WhoopImporter {
   static Map<String, dynamic> mergeWithPriorWhoopImport(
       Map<String, dynamic> f, Map<String, dynamic>? existing) {
     final p = SeriesCodec.decodePayloadJson(existing?['payload_json']);
-    if (p == null || p['source'] != 'whoop_export') return f;
-    Map m(Object? v) => v is Map ? v : const {};
-    final s = m(p['scalars']);
-    final acct = m(m(m(p['sleep'])['accounting'])['value']);
-    final win = m(m(m(p['sleep'])['window'])['value']);
-    num? div(Object? v, int by) => v is num ? v / by : null;
-    int? sec(Object? ms) => ms is num ? ms.toInt() ~/ 1000 : null;
-    final onset = sec(win['onset_ms']), wake = sec(win['offset_ms']);
+    final extracted = extractReferenceFromPayload(p);
+    if (extracted == null) return f;
+    final onset = extracted['sleepOnset'] as int?;
+    final wake = extracted['sleepWake'] as int?;
     // a row with only a matching onset/wake (cycles csv) still gets the group
     final sameWindow = (f['sleepOnset'] == null || f['sleepOnset'] == onset) &&
         (f['sleepWake'] == null || f['sleepWake'] == wake);
@@ -637,28 +828,28 @@ class WhoopImporter {
     final exactWindow = onset != null && wake != null &&
         f['sleepOnset'] == onset && f['sleepWake'] == wake;
     final prior = <String, Object?>{
-      'recovery': s['readiness'],
-      'rhr': s['rhr'],
-      'rmssd': s['rmssd'],
-      'strain': s['strain'],
-      'caloriesTotal': s['calories_total'],
-      'resp': s['resp_rate'],
-      'spo2': s['spo2'],
-      'skinC': s['whoop_skin_c'],
+      'recovery': extracted['recovery'],
+      'rhr': extracted['rhr'],
+      'rmssd': extracted['rmssd'],
+      'strain': extracted['strain'],
+      'caloriesTotal': extracted['caloriesTotal'],
+      'resp': extracted['resp'],
+      'spo2': extracted['spo2'],
+      'skinC': extracted['skinC'],
       if (exactWindow || (sameWindow && noNewSleep)) ...{
-        'performancePct': s['whoop_performance_pct'],
-        'consistencyPct': s['whoop_consistency_pct'],
-        'needMin': s['whoop_need_min'],
-        'debtMin': s['whoop_debt_min'],
+        'performancePct': extracted['performancePct'],
+        'consistencyPct': extracted['consistencyPct'],
+        'needMin': extracted['needMin'],
+        'debtMin': extracted['debtMin'],
       },
       if (sameWindow && noNewSleep) ...{
-        'asleepMin': s['tst_min'],
-        'inBedMin': div(acct['in_bed_sec'], 60),
-        'lightMin': s['light_min'],
-        'deepMin': s['deep_min'],
-        'remMin': s['rem_min'],
-        'awakeMin': div(acct['wake_sec'], 60),
-        'effPct': s['efficiency'],
+        'asleepMin': extracted['asleepMin'],
+        'inBedMin': extracted['inBedMin'],
+        'lightMin': extracted['lightMin'],
+        'deepMin': extracted['deepMin'],
+        'remMin': extracted['remMin'],
+        'awakeMin': extracted['awakeMin'],
+        'effPct': extracted['effPct'],
         'sleepOnset': onset,
         'sleepWake': wake,
       },
@@ -670,19 +861,77 @@ class WhoopImporter {
     };
   }
 
+  static Map<String, dynamic> _cleanReferenceFields(Map<String, dynamic> f) {
+    final out = <String, dynamic>{};
+    for (final e in f.entries) {
+      if (!_referenceKeys.contains(e.key)) continue;
+      final v = e.value;
+      if (v == null) continue;
+      if (v is num) {
+        if (!v.isFinite) continue;
+        out[e.key] = v;
+      } else if (e.key == 'sleepNeeded' && v is Map) {
+        final nested = <String, num>{};
+        for (final ne in v.entries) {
+          final nv = ne.value;
+          if (ne.key is String && nv is num && nv.isFinite) {
+            nested[ne.key as String] = nv;
+          }
+        }
+        if (nested.isNotEmpty) out['sleepNeeded'] = nested;
+      }
+    }
+    return out;
+  }
+
+  static bool _hasCanonicalDayFields(Map<String, dynamic> f) =>
+      _canonicalDayKeys.any((k) => f[k] != null);
+
+  static Future<void> _writeReferenceRow(
+    String date,
+    Map<String, dynamic> refFields, {
+    required String channel,
+    required RymeWriteGuard guard,
+  }) async {
+    if (refFields.isEmpty) return;
+    await LocalDb.putRymeWhoopRef(
+      [
+        {
+          'date': date,
+          'json': jsonEncode(refFields),
+          'channel': channel,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+      ],
+      guard: guard,
+    );
+  }
+
   static Future<_DayWrite> _buildAndWriteDay(
     String date,
     Map<String, dynamic> fields,
-    Set<String> rawDays,
-  ) async {
+    Set<String> rawDays, {
+    required String channel,
+    required RymeWriteGuard guard,
+  }) async {
+    final refFields = _cleanReferenceFields(fields);
+    if (channel == 'api' && !_hasCanonicalDayFields(fields)) {
+      await _writeReferenceRow(date, refFields, channel: channel, guard: guard);
+      return _DayWrite.unusable;
+    }
+
     // NEVER clobber a real derived day: a returning user with months of band
     // data importing their WHOOP export used to have every overlapping day's
     // payload and scalars replaced by the vendor's numbers — and
     // `finalized: true` then locked the day so DerivationEngine could never
-    // rebuild it from raw. The guard now lives in LocalDb so the other three
-    // import paths share it rather than each forgetting it.
+    // rebuild it from raw. The guard now lives in LocalDb so all import paths
+    // share it atomically inside the transaction. Even when the measured day is
+    // kept, the WHOOP reference row still lands in `ryme_whoop_ref`.
     final existing = await LocalDb.dayResult(date);
-    if (LocalDb.isMeasuredDayRow(existing)) return _DayWrite.keptExisting;
+    if (LocalDb.isMeasuredDayRow(existing)) {
+      await _writeReferenceRow(date, refFields, channel: channel, guard: guard);
+      return _DayWrite.keptExisting;
+    }
     // Importing sleeps.csv on its own after physiological_cycles.csv (or the
     // reverse) brings none of the other file's columns, and the write below
     // REPLACEs the day, so the earlier import's numbers went null. Fill the
@@ -747,6 +996,7 @@ class WhoopImporter {
       'date': date,
       'imported': true,
       'source': 'whoop_export',
+      if (channel == 'api') 'import_channel': 'api',
       'day_confidence': 0.7,
       'flags': const ['IMPORTED_WHOOP_BETA'],
       'clinical': {
@@ -774,6 +1024,7 @@ class WhoopImporter {
         'whoop_debt_min': ?f['debtMin'],
         // no skin_temp_z: WHOOP exports absolute °C and every reader of that
         // key treats it as SDs off your own baseline (33 °C showed as +33 SD).
+        // no steps: API cycle step_count is stored in ryme_whoop_ref only.
         'tst_min': asleepMin,
         'rem_min': remMin,
         'deep_min': deepMin,
@@ -783,6 +1034,7 @@ class WhoopImporter {
     };
 
     double? d(num? v) => v?.toDouble();
+    var measuredConflict = false;
     await LocalDb.putDayResult(
       dayId: date,
       algoVersion: kAlgoVersion,
@@ -791,16 +1043,19 @@ class WhoopImporter {
       // Finalizing locks a day out of DerivationEngine permanently. Only safe
       // when there is no raw substrate left to re-derive from; a day that still
       // has 1 Hz raw stays open so the real signal supersedes WHOOP's numbers.
+      // `whoopGuard` also rechecks today/future and indexed raw inside txn.
       finalized: !rawDays.contains(date),
       // export-provenance — WHOSE maths these scalars are. Every number in this
-      // bundle is WHOOP's own derived score read out of their CSV, not one this
-      // app computed from 1 Hz records, and unlabelled in an export the two are
-      // byte-identical. Same tag the payload already carries, so the side table
-      // and the bundle cannot drift apart.
+      // bundle is WHOOP's own derived score read out of their export/API, not
+      // one this app computed from 1 Hz records, and unlabelled in an export
+      // the two are byte-identical. Same tag the payload already carries, so
+      // the side table and the bundle cannot drift apart.
       source: 'whoop_export',
       rhr: d(rhr),
       rmssd: d(rmssd),
       readiness: d(recovery),
+      whoopGuard: guard,
+      onMeasuredConflict: () => measuredConflict = true,
       series: {
         'rhr': d(rhr),
         'rmssd': d(rmssd),
@@ -819,7 +1074,8 @@ class WhoopImporter {
         'efficiency': d(effPct),
       },
     );
-    return _DayWrite.written;
+    await _writeReferenceRow(date, refFields, channel: channel, guard: guard);
+    return measuredConflict ? _DayWrite.keptExisting : _DayWrite.written;
   }
 
   static Future<bool> _writeWorkout(_Row row, Set<String> deleted) async {
@@ -830,14 +1086,40 @@ class WhoopImporter {
     final end = parseExportTs(get(['workout end time', 'end time']), zone: zone);
     if (start == null) return false;
     num? n(List<String> names) => double.tryParse(get(names));
+    final legacyStart =
+        parseExportTs(get(['workout start time', 'start time']));
+    final legacyEnd = parseExportTs(get(['workout end time', 'end time']));
+    return _putWorkout(
+      (
+        start: start,
+        end: end,
+        sport: get(['activity name', 'activity']),
+        kcal: _kcal(get(_energyCols), row.header(_energyCols))?.toDouble(),
+        strain: n(['activity strain', 'strain'])?.toDouble(),
+        maxHr: n(['max hr (bpm)', 'max heart rate (bpm)'])?.toInt(),
+      ),
+      deleted,
+      legacyStart: legacyStart,
+      legacyEnd: legacyEnd,
+    );
+  }
+
+  static Future<bool> _putWorkout(
+    WhoopWorkoutRecord workout,
+    Set<String> deleted, {
+    int? legacyStart,
+    int? legacyEnd,
+  }) async {
+    final start = workout.start;
+    final end = workout.end;
     final id = '$workoutIdPrefix$start';
-    // A re-import (a newer export picking up recent days) carries every old
-    // workout again. putSession is INSERT-OR-REPLACE over the whole row, so
-    // rewriting one already here would revert the user's type correction,
-    // wipe their RPE and clear its private flag — and the export below would
-    // then write a workout they had made private into the health store. What
-    // the export says about a past workout does not change; keep the row.
-    // A deleted one stays deleted.
+    // A re-import (a newer export or API sync picking up recent days) carries
+    // every old workout again. putSession is INSERT-OR-REPLACE over the whole
+    // row, so rewriting one already here would revert the user's type
+    // correction, wipe their RPE and clear its private flag — and the export
+    // below would then write a workout they had made private into the health
+    // store. What WHOOP says about a past workout does not change; keep the
+    // row. A deleted one stays deleted.
     if (deleted.contains(id) || await LocalDb.session(id) != null) {
       return false;
     }
@@ -849,14 +1131,11 @@ class WhoopImporter {
     // stay attached. Only when its window is still exactly what that import
     // wrote — a row the user retimed, or one healed by an earlier re-import,
     // is left alone.
-    final legacyStart =
-        parseExportTs(get(['workout start time', 'start time']));
     if (legacyStart != null && legacyStart != start) {
       final legacyId = '$workoutIdPrefix$legacyStart';
       if (deleted.contains(legacyId)) return false;
       final legacy = await LocalDb.session(legacyId);
       if (legacy != null) {
-        final legacyEnd = parseExportTs(get(['workout end time', 'end time']));
         final oldStart = (legacy['start_ts'] as num?)?.toInt();
         final oldEnd = (legacy['end_ts'] as num?)?.toInt();
         if (oldStart == legacyStart &&
@@ -877,16 +1156,25 @@ class WhoopImporter {
     // so the id check above misses it once the phone's zone matches the
     // export's.
     if (await LocalDb.hasSessionStartingAt('whoop', start)) return false;
+    final kcal = workout.kcal != null && workout.kcal!.isFinite
+        ? workout.kcal
+        : null;
+    final strain = workout.strain != null &&
+            workout.strain!.isFinite &&
+            workout.strain! >= 0 &&
+            workout.strain! <= 21
+        ? workout.strain
+        : null;
     await LocalDb.putSession({
       'id': id,
       'start_ts': start,
       'end_ts': end,
-      'type': activityTypeKey(get(['activity name', 'activity'])),
+      'type': activityTypeKey(workout.sport),
       'status': 'done',
       'source': 'whoop',
-      'calories': _kcal(get(_energyCols), row.header(_energyCols))?.toDouble(),
-      'strain': n(['activity strain', 'strain'])?.toDouble(),
-      'max_hr': n(['max hr (bpm)', 'max heart rate (bpm)'])?.toInt(),
+      'calories': kcal,
+      'strain': strain,
+      'max_hr': workout.maxHr,
       'duration_min': (end != null) ? ((end - start) / 60).round() : null,
       'created_at': DateTime.now().millisecondsSinceEpoch,
     });
@@ -896,6 +1184,435 @@ class WhoopImporter {
     // the completed session row instead (edge#277).
     unawaited(HealthExporter.exportWorkoutId(id));
     return true;
+  }
+
+  // ── WHOOP Developer API v2 mapping (pure, off storage lock) ──────────────────
+
+  static int? _parseIsoSec(Object? raw) {
+    final ms = _parseIsoMs(raw);
+    return ms == null ? null : ms ~/ 1000;
+  }
+
+  static int? _parseIsoMs(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    return DateTime.tryParse(trimmed)?.toUtc().millisecondsSinceEpoch;
+  }
+
+  static DateTime? _parseIsoUtc(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    return DateTime.tryParse(trimmed)?.toUtc();
+  }
+
+  static int? _asInt(Object? raw) {
+    if (raw is int) return raw;
+    if (raw is num && raw.isFinite) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim());
+    return null;
+  }
+
+  static double? _finiteNum(Object? raw) {
+    if (raw is num && raw.isFinite) return raw.toDouble();
+    return null;
+  }
+
+  static double? _finiteNonNeg(Object? raw) {
+    final v = _finiteNum(raw);
+    return v != null && v >= 0 ? v : null;
+  }
+
+  static double? _finitePos(Object? raw) {
+    final v = _finiteNum(raw);
+    return v != null && v > 0 ? v : null;
+  }
+
+  static double? _milliToMinNonNeg(Object? raw) {
+    final v = _finiteNonNeg(raw);
+    return v == null ? null : v / 60000.0;
+  }
+
+  static double? _milliToMinFinite(Object? raw) {
+    final v = _finiteNum(raw);
+    return v == null ? null : v / 60000.0;
+  }
+
+  static int _recordUpdatedMs(Map<String, dynamic> r) =>
+      _parseIsoMs(r['updated_at']) ?? _parseIsoMs(r['created_at']) ?? 0;
+
+  static String? _recordUserId(Map<String, dynamic> r) {
+    final raw = r['user_id'];
+    if (raw is int) return '$raw';
+    if (raw is num && raw.isFinite) return '${raw.toInt()}';
+    if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+    return null;
+  }
+
+  static String _recoveryDedupKey(Map<String, dynamic> r) {
+    final sleepId = r['sleep_id']?.toString().trim();
+    if (sleepId != null && sleepId.isNotEmpty) return 's:$sleepId';
+    final cid = _asInt(r['cycle_id']);
+    if (cid != null) return 'c:$cid';
+    return 'u:${_recordUpdatedMs(r)}';
+  }
+
+  static void _putLatest<K>(
+    Map<K, Map<String, dynamic>> map,
+    K key,
+    Map<String, dynamic> incoming,
+  ) {
+    final prev = map[key];
+    if (prev == null || _recordUpdatedMs(incoming) >= _recordUpdatedMs(prev)) {
+      map[key] = incoming;
+    }
+  }
+
+  /// Pure mapper from raw WHOOP Developer API v2 JSON pages into importer-unit
+  /// day field maps and [WhoopWorkoutRecord]s. Shares [_wallDateLabel],
+  /// [zoneOffset], and [_pct] directly with CSV imports.
+  static WhoopApiMappedBatch mapApiRecords({
+    required List<Map<String, dynamic>> cycles,
+    required List<Map<String, dynamic>> recoveries,
+    required List<Map<String, dynamic>> sleeps,
+    required List<Map<String, dynamic>> workouts,
+  }) {
+    String? userId;
+    var multipleAccounts = false;
+    DateTime? earliestPendingUtc;
+
+    void inspectMeta(Map<String, dynamic> r, {bool skipNap = false}) {
+      final uid = _recordUserId(r);
+      if (uid != null) {
+        if (userId == null) {
+          userId = uid;
+        } else if (userId != uid) {
+          multipleAccounts = true;
+        }
+      }
+      if (skipNap && r['nap'] == true) return;
+      if (r['score_state'] == 'PENDING_SCORE') {
+        final ts = _parseIsoUtc(r['start']) ??
+            _parseIsoUtc(r['created_at']) ??
+            _parseIsoUtc(r['updated_at']);
+        if (ts != null &&
+            (earliestPendingUtc == null || ts.isBefore(earliestPendingUtc!))) {
+          earliestPendingUtc = ts;
+        }
+      }
+    }
+
+    final cyclesById = <int, Map<String, dynamic>>{};
+    for (final c in cycles) {
+      inspectMeta(c);
+      final id = _asInt(c['id']);
+      if (id == null) continue;
+      _putLatest(cyclesById, id, c);
+    }
+
+    final sleepsById = <String, Map<String, dynamic>>{};
+    for (final s in sleeps) {
+      inspectMeta(s, skipNap: true);
+      if (s['nap'] == true) continue;
+      final id = s['id']?.toString().trim();
+      if (id == null || id.isEmpty) continue;
+      _putLatest(sleepsById, id, s);
+    }
+
+    final recoveriesByCycle = <int, Map<String, dynamic>>{};
+    final recoveriesBySleep = <String, Map<String, dynamic>>{};
+    for (final r in recoveries) {
+      inspectMeta(r);
+      final cid = _asInt(r['cycle_id']);
+      if (cid != null) _putLatest(recoveriesByCycle, cid, r);
+      final sid = r['sleep_id']?.toString().trim();
+      if (sid != null && sid.isNotEmpty) _putLatest(recoveriesBySleep, sid, r);
+    }
+
+    final sleepsByCycle = <int, List<Map<String, dynamic>>>{};
+    for (final s in sleepsById.values) {
+      final cid = _asInt(s['cycle_id']);
+      if (cid != null) {
+        (sleepsByCycle[cid] ??= []).add(s);
+      }
+    }
+
+    Map<String, dynamic>? pickMainSleep(
+      List<Map<String, dynamic>>? candidates,
+      Map<String, dynamic>? rec,
+    ) {
+      if (candidates == null || candidates.isEmpty) return null;
+      final recSleepId = rec?['sleep_id']?.toString().trim();
+      if (recSleepId != null && recSleepId.isNotEmpty) {
+        for (final s in candidates) {
+          if (s['id']?.toString().trim() == recSleepId) return s;
+        }
+      }
+      var best = candidates.first;
+      for (final s in candidates.skip(1)) {
+        final sScored = s['score_state'] == 'SCORED';
+        final bestScored = best['score_state'] == 'SCORED';
+        if (sScored != bestScored) {
+          if (sScored) best = s;
+        } else if (_recordUpdatedMs(s) > _recordUpdatedMs(best)) {
+          best = s;
+        }
+      }
+      return best;
+    }
+
+    final units = <({
+      Map<String, dynamic>? cycle,
+      Map<String, dynamic>? sleep,
+      Map<String, dynamic>? recovery,
+    })>[];
+    final usedSleepIds = <String>{};
+    final usedRecoveryKeys = <String>{};
+
+    for (final entry in cyclesById.entries) {
+      final cid = entry.key;
+      final cycle = entry.value;
+      var rec = recoveriesByCycle[cid];
+      final sleep = pickMainSleep(sleepsByCycle[cid], rec);
+      if (sleep != null) {
+        final sid = sleep['id']!.toString().trim();
+        usedSleepIds.add(sid);
+        rec ??= recoveriesBySleep[sid];
+      }
+      if (rec != null) usedRecoveryKeys.add(_recoveryDedupKey(rec));
+      units.add((cycle: cycle, sleep: sleep, recovery: rec));
+    }
+
+    for (final entry in sleepsById.entries) {
+      if (usedSleepIds.contains(entry.key)) continue;
+      final sleep = entry.value;
+      final cid = _asInt(sleep['cycle_id']);
+      var rec = recoveriesBySleep[entry.key];
+      if (rec == null && cid != null) {
+        final candidate = recoveriesByCycle[cid];
+        if (candidate != null &&
+            !usedRecoveryKeys.contains(_recoveryDedupKey(candidate))) {
+          rec = candidate;
+        }
+      }
+      if (rec != null) usedRecoveryKeys.add(_recoveryDedupKey(rec));
+      units.add((cycle: null, sleep: sleep, recovery: rec));
+    }
+
+    final days = <String, Map<String, dynamic>>{};
+    final dayMeta = <String, ({int rank, int updatedMs})>{};
+
+    for (final unit in units) {
+      final cycle = unit.cycle;
+      final sleep = unit.sleep;
+      final rec = unit.recovery;
+
+      // Wake date from sleep end + offset, else cycle midpoint + offset.
+      // Missing or invalid offsets MUST NOT silently fall back to phone zone.
+      String? date;
+      if (sleep != null) {
+        final sleepEnd = _parseIsoSec(sleep['end']);
+        final sleepTz = sleep['timezone_offset'];
+        Duration? off;
+        if (sleepTz is String) {
+          off = zoneOffset(sleepTz);
+        } else if (sleepTz == null && cycle != null) {
+          final cycleTz = cycle['timezone_offset'];
+          if (cycleTz is String) off = zoneOffset(cycleTz);
+        }
+        if (sleepEnd != null && off != null) {
+          date = _wallDateLabel(sleepEnd, off);
+        }
+      } else if (cycle != null) {
+        final start = _parseIsoSec(cycle['start']);
+        final end = _parseIsoSec(cycle['end']);
+        final cycleTz = cycle['timezone_offset'];
+        final off = cycleTz is String ? zoneOffset(cycleTz) : null;
+        if (start != null && off != null) {
+          final mid = (end != null && end > start)
+              ? (start + end) ~/ 2
+              : start + 12 * 3600;
+          date = _wallDateLabel(mid, off);
+        }
+      }
+      if (date == null) continue;
+
+      final fields = <String, dynamic>{};
+
+      if (cycle != null) {
+        final scoreObj = cycle['score'];
+        final score = scoreObj is Map ? Map<String, dynamic>.from(scoreObj) : null;
+        final topSteps = _finiteNonNeg(cycle['step_count']);
+        final scoreSteps = cycle['score_state'] == 'SCORED'
+            ? _finiteNonNeg(score?['step_count'])
+            : null;
+        final steps = topSteps ?? scoreSteps;
+        if (steps != null) fields['steps'] = steps.round();
+
+        if (cycle['score_state'] == 'SCORED' && score != null) {
+          final strain = _finiteNonNeg(score['strain']);
+          if (strain != null && strain <= 21) fields['strain'] = strain;
+          final kj = _finiteNonNeg(score['kilojoule']);
+          if (kj != null) fields['caloriesTotal'] = kj / 4.184;
+        }
+      }
+
+      if (rec != null && rec['score_state'] == 'SCORED' && rec['score'] is Map) {
+        final score = Map<String, dynamic>.from(rec['score'] as Map);
+        final calibrating = score['user_calibrating'] == true;
+        if (!calibrating) {
+          final rv = _pct(_finiteNum(score['recovery_score']), 0);
+          if (rv != null) fields['recovery'] = rv;
+        }
+        final rhr = _finitePos(score['resting_heart_rate']);
+        if (rhr != null) fields['rhr'] = rhr;
+        final rmssd = _finiteNonNeg(score['hrv_rmssd_milli']);
+        if (rmssd != null) fields['rmssd'] = rmssd;
+        final spo2 = _pct(_finiteNum(score['spo2_percentage']), 70);
+        if (spo2 != null) fields['spo2'] = spo2;
+        final skinC = _finiteNum(score['skin_temp_celsius']);
+        if (skinC != null) fields['skinC'] = skinC;
+      }
+
+      if (sleep != null &&
+          sleep['score_state'] == 'SCORED' &&
+          sleep['score'] is Map) {
+        final score = Map<String, dynamic>.from(sleep['score'] as Map);
+        final onset = _parseIsoSec(sleep['start']);
+        final wake = _parseIsoSec(sleep['end']);
+        if (onset != null) fields['sleepOnset'] = onset;
+        if (wake != null) fields['sleepWake'] = wake;
+
+        final resp = _finitePos(score['respiratory_rate']);
+        if (resp != null) fields['resp'] = resp;
+        final eff = _pct(_finiteNum(score['sleep_efficiency_percentage']), 0);
+        if (eff != null) fields['effPct'] = eff;
+        final perf = _pct(_finiteNum(score['sleep_performance_percentage']), 0);
+        if (perf != null) fields['performancePct'] = perf;
+        final cons = _pct(_finiteNum(score['sleep_consistency_percentage']), 0);
+        if (cons != null) fields['consistencyPct'] = cons;
+
+        if (score['stage_summary'] is Map) {
+          final ss = Map<String, dynamic>.from(score['stage_summary'] as Map);
+          final inBed = _milliToMinNonNeg(ss['total_in_bed_time_milli']);
+          final awake = _milliToMinNonNeg(ss['total_awake_time_milli']);
+          final light = _milliToMinNonNeg(ss['total_light_sleep_time_milli']);
+          final deep = _milliToMinNonNeg(ss['total_slow_wave_sleep_time_milli']);
+          final rem = _milliToMinNonNeg(ss['total_rem_sleep_time_milli']);
+          if (inBed != null) fields['inBedMin'] = inBed;
+          if (awake != null) fields['awakeMin'] = awake;
+          if (light != null) fields['lightMin'] = light;
+          if (deep != null) fields['deepMin'] = deep;
+          if (rem != null) fields['remMin'] = rem;
+          // Sum all three observed sleeping stages only when all three exist;
+          // total_no_data_time_milli is excluded and missing stages are never
+          // fabricated.
+          if (light != null && deep != null && rem != null) {
+            fields['asleepMin'] = light + deep + rem;
+          }
+        }
+
+        if (score['sleep_needed'] is Map) {
+          final sn = Map<String, dynamic>.from(score['sleep_needed'] as Map);
+          final baseMin = _milliToMinNonNeg(sn['baseline_milli']);
+          final debtMin = _milliToMinFinite(sn['need_from_sleep_debt_milli']);
+          final strainMin =
+              _milliToMinFinite(sn['need_from_recent_strain_milli']);
+          final napSignedMin =
+              _milliToMinFinite(sn['need_from_recent_nap_milli']);
+          if (baseMin != null &&
+              debtMin != null &&
+              strainMin != null &&
+              napSignedMin != null) {
+            final totalNeed = baseMin + debtMin + strainMin + napSignedMin;
+            if (totalNeed > 0) fields['needMin'] = totalNeed;
+          }
+          if (debtMin != null && debtMin >= 0) fields['debtMin'] = debtMin;
+          if (baseMin != null) fields['baselineNeedMin'] = baseMin;
+          if (strainMin != null) fields['strainNeedMin'] = strainMin;
+          if (debtMin != null) fields['debtNeedMin'] = debtMin;
+          if (napSignedMin != null) fields['napCreditMin'] = napSignedMin;
+          final nested = <String, num>{
+            'baseline_min': ?baseMin,
+            'need_from_sleep_debt_min': ?debtMin,
+            'need_from_recent_strain_min': ?strainMin,
+            'need_from_recent_nap_min': ?napSignedMin,
+          };
+          if (nested.isNotEmpty) fields['sleepNeeded'] = nested;
+        }
+      }
+
+      if (fields.isEmpty) continue;
+
+      final rank = (sleep != null && sleep['score_state'] == 'SCORED' ? 2 : 0) +
+          (rec != null && rec['score_state'] == 'SCORED' ? 2 : 0) +
+          (cycle != null && cycle['score_state'] == 'SCORED' ? 1 : 0);
+      var updatedMs = 0;
+      for (final r in [cycle, sleep, rec]) {
+        if (r != null) {
+          final ms = _recordUpdatedMs(r);
+          if (ms > updatedMs) updatedMs = ms;
+        }
+      }
+      // Do not splice conflicting nights onto the same date: keep the winner.
+      final prev = dayMeta[date];
+      if (prev == null ||
+          rank > prev.rank ||
+          (rank == prev.rank && updatedMs >= prev.updatedMs)) {
+        days[date] = fields;
+        dayMeta[date] = (rank: rank, updatedMs: updatedMs);
+      }
+    }
+
+    final workoutsById = <String, Map<String, dynamic>>{};
+    for (final w in workouts) {
+      inspectMeta(w);
+      final id = w['id']?.toString().trim();
+      final key = (id != null && id.isNotEmpty)
+          ? id
+          : 'start:${w['start'] ?? ''}';
+      _putLatest(workoutsById, key, w);
+    }
+
+    final mappedWorkouts = <WhoopWorkoutRecord>[];
+    for (final w in workoutsById.values) {
+      if (w['score_state'] != 'SCORED') continue;
+      final start = _parseIsoSec(w['start']);
+      if (start == null) continue;
+      final rawEnd = _parseIsoSec(w['end']);
+      final end = rawEnd != null && rawEnd >= start ? rawEnd : null;
+      final sport = (w['sport_name'] as String?)?.trim() ?? '';
+      double? kcal;
+      double? strain;
+      int? maxHr;
+      if (w['score'] is Map) {
+        final score = Map<String, dynamic>.from(w['score'] as Map);
+        final kj = _finiteNonNeg(score['kilojoule']);
+        if (kj != null) kcal = kj / 4.184;
+        final st = _finiteNonNeg(score['strain']);
+        if (st != null && st <= 21) strain = st;
+        final mh = _finitePos(score['max_heart_rate']);
+        if (mh != null) maxHr = mh.round();
+      }
+      mappedWorkouts.add((
+        start: start,
+        end: end,
+        sport: sport,
+        kcal: kcal,
+        strain: strain,
+        maxHr: maxHr,
+      ));
+    }
+    mappedWorkouts.sort((a, b) => a.start.compareTo(b.start));
+
+    return (
+      days: days,
+      workouts: mappedWorkouts,
+      userId: userId,
+      multipleAccounts: multipleAccounts,
+      earliestPendingUtc: earliestPendingUtc,
+    );
   }
 
   // ── parsing helpers ──────────────────────────────────────────────────────────

@@ -20,7 +20,7 @@ telemetry/Crashlytics, BYOK LLM calls (or the user's ChatGPT sign-in,
 whose OAuth calls go to auth.openai.com), barcode lookups (openfoodfacts.org,
 `data/off_lookup.dart`), live-workout map tiles (CARTO, on by default, `ui2/activity/live_map.dart`), and the opt-in weather lookup (a location rounded to
 0.1° on the phone, sent to Open-Meteo whenever the coach calls `get_weather`, and when an outdoor workout summary opens), intervals.icu (daily wellness push, manual workout upload), the Philips Hue
-discovery lookup, and the OpenRouter sign-in.
+discovery lookup, the OpenRouter sign-in, and the optional WHOOP Developer API connection (OAuth and v2 read-only history sync against api.prod.whoop.com, `integrations/whoop_api.dart`).
 Every network call must have its own paragraph in `PRIVACY.md`; a new one
 lands in the same change as its disclosure.
 
