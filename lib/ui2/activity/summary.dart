@@ -44,6 +44,7 @@ import '../../integrations/intervals_icu.dart';
 import '../../integrations/tcx.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../l10n/app_localizations.dart';
+import '../../rhythm/strength_view.dart' show StrengthMuscularCard;
 import '../../state/app_state.dart';
 import '../../state/clock_format.dart' show formatClockOf;
 import '../../state/prefs.dart';
@@ -2826,6 +2827,13 @@ class _ActivitySummaryState extends State<ActivitySummary> {
         final top = r.strength.topSet;
         final rm = oneRepMax(top);
         return [
+          // A load score, so Vitals only hides it with Strain.
+          if (!VitalsOnlyMode.instance.on)
+            Padding(
+              padding: const EdgeInsets.only(top: S.x4),
+              child: StrengthMuscularCard(
+                  log: r.strength, sessionId: r.sessionId),
+            ),
           if (top != null)
             Section(
               l?.activitySummaryTopSet ?? 'Top set',
