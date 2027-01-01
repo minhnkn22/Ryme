@@ -7,8 +7,10 @@ import '../data/day_label.dart';
 import '../state/app_state.dart';
 import '../ui2/screens/calm_breathing.dart';
 import 'day.dart';
-import 'rr_history.dart';
 import 'stress.dart';
+import 'stress_cache.dart';
+import 'stress_copy.dart';
+import 'stress_day.dart';
 
 /// Bounded in-memory window for the primary band's already decoded RR feed.
 class BeatWindow {
@@ -56,6 +58,10 @@ class BeatWindow {
   }
 }
 
+/// Owns the Stress Monitor route: the cached day (`readStressDay`, refreshed
+/// on open and on resume, re-read whenever `stressCacheRevision` moves) and
+/// the RAM-only live window, which runs only while today's monitor is the
+/// visible top route.
 class StressMonitor extends StatefulWidget {
   final String day;
   final List<String> days;
@@ -72,7 +78,7 @@ class _StressMonitorState extends State<StressMonitor>
   final window = BeatWindow();
   StreamSubscription<Object?>? subscription;
   Timer? timer;
-  List<StressPoint> points = [];
+  StressDay? cached;
   StressPoint? live;
   int generation = 0;
   bool busy = false, failed = false, visible = true;
@@ -91,7 +97,14 @@ class _StressMonitorState extends State<StressMonitor>
     app = context.read<AppState>();
     date = widget.day;
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    stressCacheRevision.addListener(_onCacheChanged);
+    _load(refresh: true);
+  }
+
+  // A committed cache change (after a drain or our own refresh) is a cheap
+  // row read; the generation token keeps only the newest result.
+  void _onCacheChanged() {
+    if (mounted) _load(refresh: false);
   }
 
   bool onTop = false;
@@ -109,8 +122,10 @@ class _StressMonitorState extends State<StressMonitor>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final wasVisible = visible;
     visible = state == AppLifecycleState.resumed;
     _watch();
+    if (visible && !wasVisible) _load(refresh: true);
   }
 
   void _watch() {
@@ -158,36 +173,50 @@ class _StressMonitorState extends State<StressMonitor>
     live = null;
   }
 
-  Future<void> _load() async {
+  /// Reads [date]'s cached stress day. A failed incremental refresh falls
+  /// back to the saved row so an I/O error never hides good cached data.
+  /// `busy` is cleared by whichever load is newest, on every path.
+  Future<void> _load({bool refresh = true}) async {
     final token = ++generation;
-    setState(() {
-      busy = true;
-      failed = false;
-      points = [];
-    });
+    final target = date;
+    setState(() => busy = true);
+    StressDay? result;
+    var ok = true;
     try {
-      final data = await readStressHistory(
-        date,
-        cancelled: () => !mounted || token != generation,
-      );
-      if (mounted && token == generation) setState(() => points = data);
+      result = await readStressDay(target, refresh: refresh);
     } catch (_) {
-      if (mounted && token == generation) setState(() => failed = true);
-    } finally {
-      if (mounted && token == generation) setState(() => busy = false);
+      ok = false;
+      if (refresh) {
+        try {
+          result = await readStressDay(target);
+          ok = true;
+        } catch (_) {}
+      }
     }
+    if (!mounted || token != generation) return;
+    setState(() {
+      busy = false;
+      failed = !ok;
+      if (ok) cached = result;
+    });
   }
 
   void _move(String target) {
     _stop();
-    date = target;
-    _load();
+    setState(() {
+      date = target;
+      cached = null;
+      failed = false;
+    });
+    _load(refresh: true);
     _watch();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    stressCacheRevision.removeListener(_onCacheChanged);
+    generation++;
     _stop();
     super.dispose();
   }
@@ -196,24 +225,31 @@ class _StressMonitorState extends State<StressMonitor>
   Widget build(BuildContext context) {
     final today = date == todayLabel();
     final index = widget.days.indexOf(date);
+    final day = cached?.day == date ? cached : null;
+    final points = day?.points ?? const <StressPoint>[];
     return StressView(
-      date: today ? 'Today' : DateFormat.MMMd().format(DateTime.parse(date)),
+      date: today
+          ? stressTodayLabel
+          : DateFormat.MMMd().format(DateTime.parse(date)),
       previous: index > 0 ? () => _move(widget.days[index - 1]) : null,
       next: index >= 0 && index + 1 < widget.days.length
           ? () => _move(widget.days[index + 1])
           : null,
       points: points,
+      day: day,
       live: today ? live : null,
+      // Footer text only: the 0–100 overnight index never feeds the 0–3 curve.
       overnight: date == widget.day ? widget.overnight : null,
-      reload: busy ? null : _load,
-      status: busy
-          ? 'Reading saved beat intervals…'
+      failed: failed,
+      reload: busy ? null : () => _load(refresh: true),
+      status: busy && day == null
+          ? stressLoadingStatus
           : failed
-          ? 'Saved intervals unavailable.'
+          ? stressLoadErrorStatus
           : today && source != null && live == null
-          ? 'Live estimate needs 4–5 minutes of clean beats. Sit still and keep this screen open.'
+          ? stressLiveWarmupStatus
           : points.isEmpty && live == null
-          ? 'No usable five-minute windows for this day.'
+          ? stressEmptyDayStatus
           : null,
       breathe: () async {
         _stop();
