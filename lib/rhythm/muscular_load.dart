@@ -356,7 +356,7 @@ int _windowStartSecFor(int targetTs) {
       dayLabelOf(DateTime.fromMillisecondsSinceEpoch(targetTs * 1000));
   final startDay = dayLabelBefore(targetDay, kMuscularOneRmWindowDays);
   final startSec = startDay != null ? localDayStartSec(startDay) : null;
-  return startSec ?? (targetTs - kMuscularOneRmWindowDays * 86400);
+  return startSec ?? targetTs;
 }
 
 bool _isEligibleHistorySession(

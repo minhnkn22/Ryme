@@ -51,7 +51,7 @@ class WhoopCopy {
       'Tap Connect WHOOP to approve read-only access in the in-app browser.';
 
   static const openDeveloperDashboard = 'Open WHOOP Developer Dashboard';
-  static const developerDashboardUrl = 'https://developer.whoop.com';
+  static const developerDashboardUrl = 'https://developer-dashboard.whoop.com';
 
   // ── Credential & callback form ────────────────────────────────────────────
   static const callbackUrlLabel = 'Callback URL';
@@ -112,6 +112,14 @@ class WhoopCopy {
       'Write access is never requested.';
 
   // ── Error messages ────────────────────────────────────────────────────────
+  static const errSaveClient =
+      'Could not save your WHOOP credentials on this device. Try again.';
+  static const errSyncFailed =
+      'Could not finish syncing your WHOOP history. Try again.';
+  static const errImportFailed =
+      'Could not import your WHOOP export. Check the file and try again.';
+  static const errIncompletePage =
+      'WHOOP returned incomplete history. Try syncing again.';
   static const errMissingClient =
       'Enter both your WHOOP Client ID and Client Secret first.';
   static const errNotConfigured =
@@ -275,6 +283,10 @@ class WhoopCopy {
     seedToggleSubtitle,
     scopesHeading,
     scopesBody,
+    errSaveClient,
+    errSyncFailed,
+    errImportFailed,
+    errIncompletePage,
     errMissingClient,
     errNotConfigured,
     errNotConnected,

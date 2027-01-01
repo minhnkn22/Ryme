@@ -881,6 +881,17 @@ void main() {
       expect(afterBundle.slots[0], score0);
       expect(afterBundle.slots[1], kStressSlotMotion);
       expect(afterBundle.excludedMin, 5);
+
+      await _insertDayResultActivityCurve(
+        db,
+        day: day,
+        activityCurve: [],
+        computedAt: 1773090001,
+      );
+      final retracted = await readStressDay(day, refresh: true);
+      expect(retracted!.motionMasked, isFalse);
+      expect(retracted.slots[1], score1);
+      expect(chunkCalls, 0);
     });
 
     test('session edits and deletions after raw prune re-mask stored scores cleanly', () async {

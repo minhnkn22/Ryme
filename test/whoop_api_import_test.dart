@@ -169,6 +169,26 @@ void main() {
     } catch (_) {}
   });
 
+  test('sparse API sleep does not invent time in bed or efficiency', () async {
+    await WhoopImporter.importRecords(
+      days: {
+        '2026-03-06': {'asleepMin': 380},
+        '2026-03-07': {'asleepMin': 380, 'inBedMin': 410},
+      },
+      workouts: const [],
+      channel: 'api',
+      guard: await _guard(),
+      stillConnected: () => true,
+    );
+    for (final day in ['2026-03-06', '2026-03-07']) {
+      final row = await LocalDb.dayResult(day);
+      final payload = jsonDecode(row!['payload_json'] as String);
+      final accounting = payload['sleep']['accounting']['value'];
+      expect(accounting['in_bed_sec'], day.endsWith('06') ? null : 410 * 60);
+      expect(payload['scalars']['efficiency'], isNull);
+    }
+  });
+
   test('API and ZIP produce identical canonical scalars and signed nap credit feeds SleepCoach',
       () async {
     // 1. Import ZIP into DB #1 and capture scalars.

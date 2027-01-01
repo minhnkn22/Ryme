@@ -7,6 +7,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -111,11 +112,6 @@ class WhoopApi extends ChangeNotifier {
   bool _syncing = false;
   bool _loaded = false;
 
-  // Historical WHOOP user_id bound to the local database across disconnects;
-  // cleared on full reset (`resetForWipe`).
-  String? _historyUserId;
-  String? _historyStoreIdentity;
-
   // Generation counters: bumped on sign-in, disconnect, and reset so stale
   // loads, token refreshes, or syncs can never overwrite newer state.
   int _authGen = 0;
@@ -169,24 +165,16 @@ class WhoopApi extends ChangeNotifier {
     return Uri(scheme: 'http', host: host, port: uri.port, path: uri.path);
   }
 
-  /// Loads saved credentials, tokens, cursor, and account binding from secure
-  /// storage. Safe to call repeatedly.
+  /// Loads saved credentials, tokens and cursor from secure storage.
   Future<void> load() async {
     final gen = _authGen;
     try {
-      final raw = await _secure.read(
+      final raw = await _serialStore(() => _secure.read(
         key: _kCreds,
         iOptions: _apple,
         mOptions: _macos,
-      );
-      final rawHist = await _secure.read(
-        key: _kHistoryUser,
-        iOptions: _apple,
-        mOptions: _macos,
-      );
-      if (gen != _authGen) return;
-
-      _parseHistoryUser(rawHist);
+      ));
+      if (gen != _authGen || (_syncing && _loaded)) return;
       if (raw != null && raw.isNotEmpty) {
         _parseCredsRecord(raw);
       }
@@ -195,23 +183,6 @@ class WhoopApi extends ChangeNotifier {
     } catch (_) {
       // Leave state untouched so a later retry can load once storage unlocks.
     }
-  }
-
-  void _parseHistoryUser(String? raw) {
-    if (raw == null || raw.isEmpty) {
-      _historyUserId = null;
-      _historyStoreIdentity = null;
-      return;
-    }
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        final uid = decoded['user_id']?.toString().trim();
-        final id = decoded['store_identity']?.toString().trim();
-        _historyUserId = (uid != null && uid.isNotEmpty) ? uid : null;
-        _historyStoreIdentity = (id != null && id.isNotEmpty) ? id : null;
-      }
-    } catch (_) {}
   }
 
   void _parseCredsRecord(String raw) {
@@ -407,7 +378,10 @@ class WhoopApi extends ChangeNotifier {
             ),
       );
     } on OAuthException catch (e) {
-      throw WhoopApiException(e.message);
+      // Never echo the provider's callback query in an error.
+      throw WhoopApiException(e.message.startsWith('Sign-in failed:')
+          ? WhoopCopy.errTokenExchangeFailed
+          : e.message);
     }
 
     if (!identical(_signIn, attempt) || startGen != _authGen) {
@@ -764,21 +738,29 @@ class WhoopApi extends ChangeNotifier {
         guard: guard,
       );
       final rawList = body['records'];
-      if (rawList is List) {
-        for (final item in rawList) {
-          if (item is Map) {
-            records.add(Map<String, dynamic>.from(item));
-          }
+      if (rawList is! List) {
+        throw WhoopApiException(WhoopCopy.errIncompletePage);
+      }
+      for (final item in rawList) {
+        final uid = item is Map ? item['user_id'] : null;
+        if (item is! Map ||
+            !(uid is int || (uid is String && uid.trim().isNotEmpty))) {
+          throw WhoopApiException(WhoopCopy.errIncompletePage);
         }
+        records.add(Map<String, dynamic>.from(item));
       }
       final rawNext = body['next_token'];
-      if (rawNext is! String || rawNext.isEmpty) break;
+      if (rawNext == null || rawNext == '') return records;
+      if (rawNext is! String) {
+        throw WhoopApiException(WhoopCopy.errIncompletePage);
+      }
       if (!seenTokens.add(rawNext)) {
         throw WhoopApiException(WhoopCopy.errRepeatingPagination);
       }
       nextToken = rawNext;
     }
-    return records;
+    // Never move a cursor past pages that were not downloaded.
+    throw WhoopApiException(WhoopCopy.errIncompletePage);
   }
 
   void _assertSyncStillValid({
@@ -818,6 +800,19 @@ class WhoopApi extends ChangeNotifier {
     _syncInFlight = wrapped;
     return wrapped;
   }
+
+  // Keep the worker closure separate from AppState and the HTTP client.
+  static Future<WhoopApiMappedBatch> _mapBatch(
+    List<Map<String, dynamic>> cycles,
+    List<Map<String, dynamic>> recoveries,
+    List<Map<String, dynamic>> sleeps,
+    List<Map<String, dynamic>> workouts,
+  ) => Isolate.run(() => WhoopImporter.mapApiRecords(
+    cycles: cycles,
+    recoveries: recoveries,
+    sleeps: sleeps,
+    workouts: workouts,
+  ));
 
   Future<WhoopImportResult> _runSync(
     AppState app, {
@@ -895,26 +890,19 @@ class WhoopApi extends ChangeNotifier {
 
     _assertSyncStillValid(authGen: authGen, connGen: connGen, guard: guard);
 
-    final mapped = WhoopImporter.mapApiRecords(
-      cycles: cycles,
-      recoveries: recoveries,
-      sleeps: sleeps,
-      workouts: workouts,
-    );
+    final mapped = await _mapBatch(cycles, recoveries, sleeps, workouts);
+    _assertSyncStillValid(authGen: authGen, connGen: connGen, guard: guard);
 
     if (mapped.multipleAccounts) {
       throw WhoopApiException(WhoopCopy.errMultipleAccounts);
     }
 
-    // Enforce consistent historical account binding for this store identity.
-    final activeBoundUser = (_historyStoreIdentity == null ||
-            _historyStoreIdentity == storeId)
-        ? _historyUserId
-        : null;
-    if (activeBoundUser != null &&
-        mapped.userId != null &&
-        mapped.userId != activeBoundUser) {
-      throw WhoopApiException(WhoopCopy.errAccountMismatch);
+    // Partial imports commit row by row. Bind before the first possible
+    // write, even when the last import never got as far as its cursor.
+    if (mapped.userId != null &&
+        (mapped.days.isNotEmpty || mapped.workouts.isNotEmpty)) {
+      await _bindHistoryUser(mapped.userId!, connGen);
+      _assertSyncStillValid(authGen: authGen, connGen: connGen, guard: guard);
     }
 
     final result = await app.runWhoopImport(
@@ -937,18 +925,7 @@ class WhoopApi extends ChangeNotifier {
       throw WhoopApiException(WhoopCopy.errStoreChangedMidSync);
     }
 
-    // Persist historical account binding once data for this user has landed.
-    if (mapped.userId != null &&
-        (_historyUserId != mapped.userId ||
-            _historyStoreIdentity != storeId)) {
-      await _persistHistoryUser(
-        userId: mapped.userId!,
-        storeIdentity: storeId,
-        expectedConnGen: connGen,
-      );
-    }
-
-    // Commit cursor ONLY after all pages, writes, AND cross-day rollup succeed.
+    // Commit the cursor only after all pages, writes and rollup succeed.
     if (result.finalizeError == null) {
       final syncedAt = _now();
       DateTime? nextCursor = _cursorEndUtc;
@@ -998,25 +975,32 @@ class WhoopApi extends ChangeNotifier {
     return result;
   }
 
-  Future<void> _persistHistoryUser({
-    required String userId,
-    required String storeIdentity,
-    required int expectedConnGen,
-  }) => _serialStore(() async {
-    if (expectedConnGen != _connGen) return;
-    await _secure.write(
-      key: _kHistoryUser,
-      value: jsonEncode({
-        'user_id': userId,
-        'store_identity': storeIdentity,
-      }),
-      iOptions: _apple,
-      mOptions: _macos,
-    );
-    if (expectedConnGen != _connGen) return;
-    _historyUserId = userId;
-    _historyStoreIdentity = storeIdentity;
-  });
+  // Day deletion and merge restore rotate storeIdentity but keep history.
+  // Only a full reset releases this binding. Read it under the same queue as
+  // disconnect/reset, including when setup skipped load() or it failed.
+  Future<void> _bindHistoryUser(String userId, int expectedConnGen) =>
+      _serialStore(() async {
+        if (expectedConnGen != _connGen) return;
+        final raw = await _secure.read(
+          key: _kHistoryUser,
+          iOptions: _apple,
+          mOptions: _macos,
+        );
+        if (expectedConnGen != _connGen) return;
+        if (raw != null) {
+          final decoded = jsonDecode(raw);
+          if (decoded is! Map || decoded['user_id']?.toString() != userId) {
+            throw WhoopApiException(WhoopCopy.errAccountMismatch);
+          }
+          return;
+        }
+        await _secure.write(
+          key: _kHistoryUser,
+          value: jsonEncode({'user_id': userId}),
+          iOptions: _apple,
+          mOptions: _macos,
+        );
+      });
 
   /// Foreground auto-sync: runs at most once every 6 hours (including after
   /// failed attempts) and never throws into lifecycle callers.
@@ -1051,23 +1035,9 @@ class WhoopApi extends ChangeNotifier {
     _authGen++;
     _connGen++;
 
-    Object? revokeError;
-    if (tokenForRevoke != null && tokenForRevoke.isNotEmpty) {
-      try {
-        final res = await _sendHttp(
-          () => _http.delete(
-            Uri.parse('$_apiBase/user/access'),
-            headers: {'Authorization': 'Bearer $tokenForRevoke'},
-          ),
-        );
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          revokeError = res.statusCode;
-        }
-      } catch (e) {
-        revokeError = e;
-      }
-    }
-
+    // Stop foreground sync immediately. Revocation can take a full timeout,
+    // and must never clear a new connection established while offline.
+    _tokens = null;
     Object? deleteError;
     try {
       await _serialStore(() async {
@@ -1093,6 +1063,23 @@ class WhoopApi extends ChangeNotifier {
       _syncInFlight = null;
       _syncing = false;
       notifyListeners();
+    }
+
+    Object? revokeError;
+    if (tokenForRevoke != null && tokenForRevoke.isNotEmpty) {
+      try {
+        final res = await _sendHttp(
+          () => _http.delete(
+            Uri.parse('$_apiBase/user/access'),
+            headers: {'Authorization': 'Bearer $tokenForRevoke'},
+          ),
+        );
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          revokeError = res.statusCode;
+        }
+      } catch (e) {
+        revokeError = e;
+      }
     }
 
     if (deleteError != null) {
@@ -1143,8 +1130,6 @@ class WhoopApi extends ChangeNotifier {
       _oldestStartUtc = null;
       _lastSync = null;
       _lastAutoAttempt = null;
-      _historyUserId = null;
-      _historyStoreIdentity = null;
       _authFailed = false;
       _refreshInFlight = null;
       _syncInFlight = null;

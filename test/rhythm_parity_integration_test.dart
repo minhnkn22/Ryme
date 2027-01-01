@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
+import 'package:openstrap_analytics/onehz.dart' as ana;
 import 'package:openstrap_edge/app.dart' show OpenStrapApp;
 import 'package:openstrap_edge/coach/coach_config.dart';
 import 'package:openstrap_edge/compute/derivation_engine.dart'
@@ -40,6 +41,7 @@ import 'package:openstrap_edge/rhythm/seed_view.dart';
 import 'package:openstrap_edge/rhythm/sleep_coach_view.dart';
 import 'package:openstrap_edge/rhythm/strength_view.dart';
 import 'package:openstrap_edge/rhythm/stress.dart';
+import 'package:openstrap_edge/rhythm/stress_day.dart';
 import 'package:openstrap_edge/rhythm/whoop_connect.dart';
 import 'package:openstrap_edge/state/app_state.dart';
 import 'package:openstrap_edge/state/clock_format.dart';
@@ -210,6 +212,14 @@ Future<void> _putNight(
     payloadJson: jsonEncode({
       'date': day,
       'scalars': scalars,
+      if (readiness == null)
+        'clinical': {
+          'readiness_composite': ana.readinessComposite([
+            ana.hrvInput(lnHrv, const []),
+            ana.rhrInput(rhr, const []),
+            ana.respInput(resp, const []),
+          ], compositeZHistory: const []).toJson((v) => v.toJson()),
+        },
       'sleep': {
         'window': {
           'value': {'onset_ms': n.onset * 1000, 'offset_ms': n.wake * 1000},
@@ -573,6 +583,10 @@ void main() {
         isFalse,
       );
       expect(seeded(_home(), vitals: true), isFalse);
+      expect(seeded(const HomeData(
+        dayId: _day,
+        readiness: Metric(note: 'unstable_baseline:z=7,cap=5'),
+      )), isFalse);
     });
   });
 
@@ -744,6 +758,23 @@ void main() {
         'No personal ranges available yet',
       );
     });
+  });
+
+  test('Home uses only completed, unmasked points from the monitor', () {
+    final start = localDayStartSec(_day)!;
+    DayReadings home(bool masked) => readingsOf(_home(), DayExtras(
+      stressDay: buildStressDay(
+        day: _day,
+        start: start,
+        end: start + 600,
+        throughTs: start + 300,
+        rawScores: const [15, 25],
+        motionFlags: [masked, false],
+        isFinal: false,
+      ),
+    ));
+    expect(home(false).recentStress?.score, 1.5);
+    expect(home(true).recentStress, isNull);
   });
 
   test('journal circles come from saved dates, amounts included', () async {
@@ -1143,6 +1174,7 @@ void main() {
         // At once, before any re-read has finished.
         await t.pump();
         expect(shown().seeded, isFalse);
+        expect(shown().weekSeeds, isEmpty);
         expect(shown().scores[1].number, plain.scores[1].number);
         await settle();
         expect(shown().weekSeeds, isEmpty);

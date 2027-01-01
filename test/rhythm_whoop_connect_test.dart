@@ -306,7 +306,7 @@ void main() {
     expect(find.text(WhoopCopy.syncNowAction), findsNothing);
 
     await _tap(tester, find.text(WhoopCopy.openDeveloperDashboard));
-    expect(h.opened.single, Uri.parse(WhoopCopy.developerDashboardUrl));
+    expect(h.opened.single, Uri.parse('https://developer-dashboard.whoop.com'));
 
     await _tap(tester, find.text(WhoopCopy.copyCallbackAction));
     expect(copied, _callback);
@@ -506,6 +506,16 @@ void main() {
       isNotNull,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unexpected sync errors do not echo exception details', (t) async {
+    final h = _Harness()..saved(tokens: true, lastSync: _now);
+    await _pumpScreen(t, h, onSync: _runner([], (_) async {
+      throw StateError('private details');
+    }));
+    await _tap(t, _button(WhoopCopy.syncNowAction));
+    expect(find.text(WhoopCopy.errSyncFailed), findsOneWidget);
+    expect(find.textContaining('private details'), findsNothing);
   });
 
   testWidgets('older history import pages back and surfaces its errors', (

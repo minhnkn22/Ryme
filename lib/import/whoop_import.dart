@@ -951,9 +951,10 @@ class WhoopImporter {
     final deepMin = f['deepMin'] as num?;
     final remMin = f['remMin'] as num?;
     final awakeMin = f['awakeMin'] as num?;
-    // No efficiency column: asleep over in bed is the definition.
+    // Only legacy CSVs use the duration ratio. The API independently
+    // reports efficiency and may include unobserved time in its denominator.
     final effPct = f['effPct'] as num? ??
-        (asleepMin != null && inBedMin != null && inBedMin > 0
+        (channel == 'zip' && asleepMin != null && inBedMin != null && inBedMin > 0
             ? asleepMin / inBedMin * 100
             : null);
     final sleepOnset = f['sleepOnset'] as int?;
@@ -963,10 +964,10 @@ class WhoopImporter {
     Map<String, dynamic>? acct, win;
     if (hasSleep) {
       final tstSec = (asleepMin * 60).round();
-      final spt = (inBedMin ?? asleepMin) * 60;
+      final spt = inBedMin == null ? null : (inBedMin * 60).round();
       acct = {
         'tst_sec': tstSec,
-        'in_bed_sec': spt.round(),
+        'in_bed_sec': spt,
         'efficiency_pct': effPct,
         'light_sec': lightMin == null ? null : (lightMin * 60).round(),
         'deep_sec': deepMin == null ? null : (deepMin * 60).round(),
@@ -981,7 +982,7 @@ class WhoopImporter {
       win = {
         'onset_ms': sleepOnset == null ? null : sleepOnset * 1000,
         'offset_ms': sleepWake == null ? null : sleepWake * 1000,
-        'spt_sec': spt.round(),
+        'spt_sec': spt,
       };
     }
 
@@ -1362,6 +1363,16 @@ class WhoopImporter {
       return best;
     }
 
+    // Either foreign key can join a record, but an explicit conflict on
+    // the other key must never attach a recovery to a different night.
+    bool matchesSleep(Map<String, dynamic> recovery, Map<String, dynamic> sleep) {
+      final sid = recovery['sleep_id']?.toString().trim();
+      final cid = _asInt(recovery['cycle_id']);
+      final sleepCycle = _asInt(sleep['cycle_id']);
+      return (sid == null || sid.isEmpty || sid == sleep['id']?.toString().trim()) &&
+          (cid == null || sleepCycle == null || cid == sleepCycle);
+    }
+
     final units = <({
       Map<String, dynamic>? cycle,
       Map<String, dynamic>? sleep,
@@ -1378,7 +1389,10 @@ class WhoopImporter {
       if (sleep != null) {
         final sid = sleep['id']!.toString().trim();
         usedSleepIds.add(sid);
-        rec ??= recoveriesBySleep[sid];
+        if (rec == null || !matchesSleep(rec, sleep)) {
+          rec = recoveriesBySleep[sid];
+          if (rec != null && !matchesSleep(rec, sleep)) rec = null;
+        }
       }
       if (rec != null) usedRecoveryKeys.add(_recoveryDedupKey(rec));
       units.add((cycle: cycle, sleep: sleep, recovery: rec));
@@ -1389,9 +1403,11 @@ class WhoopImporter {
       final sleep = entry.value;
       final cid = _asInt(sleep['cycle_id']);
       var rec = recoveriesBySleep[entry.key];
+      if (rec != null && !matchesSleep(rec, sleep)) rec = null;
       if (rec == null && cid != null) {
         final candidate = recoveriesByCycle[cid];
         if (candidate != null &&
+            matchesSleep(candidate, sleep) &&
             !usedRecoveryKeys.contains(_recoveryDedupKey(candidate))) {
           rec = candidate;
         }

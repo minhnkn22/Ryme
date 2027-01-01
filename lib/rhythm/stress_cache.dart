@@ -626,17 +626,12 @@ Future<bool> _syncDay(
           start: axisStart,
           end: axisEnd,
         );
-        if (extracted.isNotEmpty) {
-          for (var s = 0; s < slotCount; s++) {
-            final slotEnd = math.min(axisEnd, axisStart + (s + 1) * kStressSlotSec);
-            final isPrunedSlot =
-                prunedBefore != null && slotEnd <= prunedBefore;
-            if (extracted.containsKey(s)) {
-              nextMotion[s] = extracted[s];
-            } else if (!isPrunedSlot) {
-              nextMotion[s] = null;
-            }
-          }
+        // An empty replacement curve retracts all retained motion evidence.
+        // The last measured flag remains authoritative for pruned slots.
+        for (var s = 0; s < slotCount; s++) {
+          final slotEnd = math.min(axisEnd, axisStart + (s + 1) * kStressSlotSec);
+          if (prunedBefore != null && slotEnd <= prunedBefore) continue;
+          nextMotion[s] = extracted[s];
         }
       }
     }

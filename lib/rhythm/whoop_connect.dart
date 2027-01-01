@@ -370,7 +370,7 @@ class _WhoopConnectScreenState extends State<WhoopConnectScreen> {
     } on WhoopApiException catch (e) {
       error = e.message;
     } catch (_) {
-      error = kSeedToggleSaveFailed;
+      error = WhoopCopy.errSaveClient;
     }
     if (!mounted) return;
     setState(() {
@@ -439,7 +439,7 @@ class _WhoopConnectScreenState extends State<WhoopConnectScreen> {
       if (cause is WhoopApiException) return cause.message;
       return WhoopCopy.errFinalizePartial;
     }
-    return '$e';
+    return WhoopCopy.errSyncFailed;
   }
 
   Future<void> _sync({required bool older}) async {
@@ -498,8 +498,10 @@ class _WhoopConnectScreenState extends State<WhoopConnectScreen> {
     String? error;
     try {
       await run();
-    } catch (e) {
-      error = '$e';
+    } on WhoopPartialImportException {
+      error = WhoopCopy.errFinalizePartial;
+    } catch (_) {
+      error = WhoopCopy.errImportFailed;
     }
     if (!mounted) return;
     setState(() {
@@ -579,8 +581,8 @@ class _WhoopConnectScreenState extends State<WhoopConnectScreen> {
     } on WhoopApiException catch (e) {
       message = e.message;
       error = true;
-    } catch (e) {
-      message = '$e';
+    } catch (_) {
+      message = WhoopCopy.errLocalClearFailed;
       error = true;
     }
     if (!mounted) return;

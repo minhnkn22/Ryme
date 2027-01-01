@@ -486,6 +486,21 @@ void main() {
       expect(_in(Pillar.vo2max, find.text('year')), findsOneWidget);
     });
 
+    test('sleep and strength bars turn at their signed impact minima', () {
+      List<Color> stops(Pillar p) =>
+          pillarBarColors(pillar: p, lowerIsBetter: false, grey: false);
+      final sleep = stops(Pillar.sleepHours);
+      expect(sleep[6], const Color(0xff9aa4ab)); // 7 h is the reference.
+      for (final i in [0, 5, 7, 9]) {
+        expect(sleep[i].withValues(alpha: 1), const Color(0xfff5a623));
+      }
+      final strength = stops(Pillar.strength);
+      expect(strength.first, const Color(0xff9aa4ab));
+      expect(strength[3], const Color(0xff12d674)); // 40 min/week
+      expect(strength[2].a, lessThan(strength[3].a));
+      expect(strength.last.a, lessThan(strength[4].a));
+    });
+
     test('the bar runs amber to emerald, and RHR runs the other way', () {
       const gain = Color(0xff12d674), cost = Color(0xfff5a623);
       final up = pillarBarColors(lowerIsBetter: false, grey: false);

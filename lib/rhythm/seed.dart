@@ -6,6 +6,7 @@
 // baselines, and never includes skin temperature.
 
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:openstrap_analytics/onehz.dart' as ana;
@@ -434,7 +435,7 @@ Future<SeedRecovery?> readSeedRecovery(
     return null;
   }
 
-  if (!_homeEligibleForSeed(day, home)) return null;
+  if (!homeEligibleForSeed(day, home)) return null;
 
   try {
     final generation = ResetGate.generation;
@@ -624,22 +625,18 @@ Future<SeedRecovery?> readSeedRecovery(
       if (ln == null && rhr == null && resp == null) continue;
 
       final priorRow = await LocalDb.dayResult(d);
-      if (!_isValidPriorNativeDayRow(priorRow)) continue;
+      if (priorRow == null) continue;
       final verAlgo = (versionByDate[d]?['algo_version'] as num?)?.toInt();
-      final rowAlgo = (priorRow!['algo_version'] as num?)?.toInt();
+      final rowAlgo = (priorRow['algo_version'] as num?)?.toInt();
       if (verAlgo == null || rowAlgo == null || verAlgo != rowAlgo) continue;
 
-      final priorPayload = _decodePayload(priorRow['payload_json']);
-      if (priorPayload == null || priorPayload['imported'] == true) continue;
-      if (priorPayload['source'] is String &&
-          priorPayload['source'] != 'band') {
-        continue;
-      }
+      final prior = await _priorNight(priorRow);
+      if (prior == null) continue;
 
       nativeDateSet.add(d);
       nativePrior.add((day: d, lnHrv: ln, rhr: rhr, resp: resp));
       if (within90) {
-        nativeWindows[d] = _nativeSleepWindow(priorPayload);
+        nativeWindows[d] = prior.window;
       }
       if (ln != null) countLn++;
       if (rhr != null) countRhr++;
@@ -807,7 +804,8 @@ const _overnightRings = <HomeRingKind>{
   HomeRingKind.sleep,
 };
 
-bool _homeEligibleForSeed(String day, HomeData home) {
+/// Apply the same gates to an in-memory estimate during an async refresh.
+bool homeEligibleForSeed(String day, HomeData home) {
   if (home.dayId != day) return false;
   if (home.readiness.value != null) return false;
   if (home.whoopExport != null) return false;
@@ -888,6 +886,18 @@ bool _isEligibleNativeDayRow(Map<String, dynamic>? row) {
   return true;
 }
 
+// A history scan can touch months of full day bundles. Keep their curves
+// off the UI isolate and return only the window needed for same-night pairs.
+Future<({({int onset, int wake})? window})?> _priorNight(
+  Map<String, dynamic> row,
+) => Isolate.run(() {
+  if (!_isValidPriorNativeDayRow(row)) return null;
+  final payload = _decodePayload(row['payload_json']);
+  if (payload == null || payload['imported'] == true) return null;
+  if (payload['source'] is String && payload['source'] != 'band') return null;
+  return (window: _nativeSleepWindow(payload),);
+});
+
 bool _isValidPriorNativeDayRow(Map<String, dynamic>? row) {
   if (row == null) return false;
   if (((row['partial'] as num?)?.toInt() ?? 0) != 0) return false;
@@ -915,7 +925,11 @@ bool _isEligibleNativePayload(
   if (clinical is Map) {
     final rc = clinical['readiness_composite'];
     if (rc is Map) {
-      if (rc['value'] != null) return false;
+      // Metric.absent.toJson() emits a dash, not a null value.
+      if (rc['provisional'] == true ||
+          (rc['value'] != null && rc['value'] != '—')) {
+        return false;
+      }
       compositeNote = rc['note']?.toString();
     }
   }

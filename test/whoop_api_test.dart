@@ -770,6 +770,49 @@ void main() {
     expect(persisted['cursor_end_iso'], isNull);
   });
 
+  test('incomplete or unattributed pages leave the cursor untouched', () async {
+    final now = DateTime.utc(2026, 3, 8, 12);
+    spy.store['whoop_api_creds'] = jsonEncode({
+      'client_id': 'cid',
+      'client_secret': 'csec',
+      'access_token': 'acc',
+      'expires_at_ms': now.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+    });
+    final app = AppState();
+    addTearDown(app.dispose);
+    for (final page in [
+      <String, dynamic>{},
+      {'records': [_sampleCycle()..remove('user_id')]},
+      {'records': [_sampleCycle()], 'next_token': 123},
+    ]) {
+      final api = WhoopApi(
+        client: MockClient((_) async => http.Response(jsonEncode(page), 200)),
+        now: () => now,
+        delay: (_) async {},
+      );
+      await expectLater(api.sync(app), throwsA(isA<WhoopApiException>()));
+      expect(api.lastSync, isNull);
+      expect(jsonDecode(spy.store['whoop_api_creds']!)['cursor_end_iso'], isNull);
+      expect(await LocalDb.rymeWhoopRef(), isEmpty);
+    }
+  });
+
+  test('conflicting recovery IDs never join a different sleep', () {
+    for (final recovery in [
+      _sampleRecovery(sleepId: 'other-night'),
+      _sampleRecovery(cycleId: 999),
+    ]) {
+      final mapped = WhoopImporter.mapApiRecords(
+        cycles: [_sampleCycle()],
+        recoveries: [recovery],
+        sleeps: [_sampleSleep()],
+        workouts: const [],
+      );
+      expect(mapped.days.values.single['asleepMin'], isNotNull);
+      expect(mapped.days.values.single['recovery'], isNull);
+    }
+  });
+
   test('mixed accounts rejected both within a batch and across disconnect',
       () async {
     final now = DateTime.utc(2026, 3, 8, 12);
@@ -831,12 +874,20 @@ void main() {
 
     final api = WhoopApi(client: switchClient, now: () => now, delay: (_) async {});
     await api.load();
+    spy.failWrite = true;
+    await expectLater(api.sync(app), throwsA(isA<StateError>()));
+    expect(await LocalDb.dayResult('2026-03-06'), isNull);
+    expect(await LocalDb.rymeWhoopRef(), isEmpty);
+    spy.failWrite = false;
     await api.sync(app);
     expect(await LocalDb.dayResult('2026-03-06'), isNotNull);
 
     await api.disconnect();
     // Account binding survives disconnect.
     expect(spy.store.containsKey('whoop_api_history_user'), isTrue);
+    final before = await LocalDb.storeIdentity();
+    await LocalDb.deleteDays({'2026-03-01'});
+    expect(await LocalDb.storeIdentity(), isNot(before));
 
     activeUser = 99;
     spy.store['whoop_api_creds'] = jsonEncode({

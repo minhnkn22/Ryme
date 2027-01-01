@@ -165,6 +165,9 @@ class PillarAnchorSpec {
   final String tableRef;
   final String notes;
 
+  /// Signed, uncapped impact for a pillar with a fixed reference curve.
+  double yearsAt(double x) => _yearsFromAnchors(x, this);
+
   const PillarAnchorSpec({
     required this.pillar,
     required this.verified,

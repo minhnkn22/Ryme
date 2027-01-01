@@ -149,12 +149,19 @@ For each of the three dials, Ryme requires at least 28 distinct usable paired da
 
 ## Checks performed
 
-### Parity build, 1 January 2027
+### Wave 3 review, 1 January 2027
+
+- The pinned analytics library serializes absent Recovery as a dash. The integration test now uses that output and checks native takeover, ineligible nights and immediate removal of disabled estimates. Home reads the same masked stress results as the monitor. Sleep and strength colors follow the signed Healthspan curves.
+- WHOOP sync binds the account in secure storage before writing any history, even if rollup later fails. Day deletion, merge restore and disconnect preserve that binding until a full reset. Malformed pages stop the import before cursor advancement. Sparse API records no longer acquire invented sleep values.
+- Restore treats stress and seeds as rebuildable and WHOOP references as local only. All three are excluded from diagnostic slices. The reload guard follows CSV imports through the shared import path.
+- The focused seed, integration and API run passed 70 tests. The standalone preview built with the pinned analytics implementation. Its web copy uses only the standing VO₂ module because the full pipeline includes integers the JavaScript compiler cannot represent. The generated demo package lives under `.dart_tool` so the app analyzer does not include these temporary copies. The web output remains at `build/rhythm_demo/build/web`.
+
+### Initial parity build, 1 January 2027
 
 - `tool/verify_rhythm.sh` reported no analysis issues and all 935 tests passed. It now covers every Rhythm, WHOOP and Ryme store test. Analysis of the whole repository was also clean.
 - The stored-day replay matched its fixture in UTC, Asia/Kolkata and America/New_York, so saved OpenStrap calculations are unchanged.
 - `test/rhythm_parity_integration_test.dart` follows made-up WHOOP history through a seeded Recovery to native takeover, and checks that turning each estimate off restores the native dial. It also drives the dark Home and Health tabs, back history, light theme, Vitals only mode and the sync at launch and resume.
-- A run of the whole test suite was stopped at its one-hour limit before finishing, with more than 6,400 tests passed. The files that failed were rerun alone, and 19 failures remained. The same 19 fail on the commit this work started from. They include tests that expect the OpenStrap name or the original Home guides, and some timing checks. One points to a real gap: the three new Ryme tables are not yet classified for restore in `test/ed2a_input_revision_test.dart`.
+- A run of the whole test suite stopped at its one-hour limit with more than 6,400 tests passed. Rerunning the affected files left 19 failures, including checks for the OpenStrap name, the original Home guides and timing. Wave 3 addressed the new table classification and import signal checks separately.
 - No band, phone or real WHOOP account was used.
 
 ### First review, 26 December 2026

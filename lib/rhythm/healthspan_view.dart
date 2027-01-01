@@ -1483,7 +1483,30 @@ class _Impact extends StatelessWidget {
 /// Amber to emerald in ten steps, dim in the middle. [lowerIsBetter] mirrors
 /// it. [grey] keeps the same ramp without a judgement.
 @visibleForTesting
-List<Color> pillarBarColors({required bool lowerIsBetter, required bool grey}) {
+List<Color> pillarBarColors({
+  required bool lowerIsBetter,
+  required bool grey,
+  Pillar? pillar,
+}) {
+  if (!grey && (pillar == Pillar.sleepHours || pillar == Pillar.strength)) {
+    // The ten stops include 7 h and 40 min/week respectively. Sleep's
+    // best value is neutral, and strength fades again beyond its minimum.
+    final scale = HealthspanCopy.pillarScale(pillar!);
+    final spec = kHealthspanAnchors[pillar]!;
+    final years = [
+      for (var i = 0; i < 10; i++)
+        spec.yearsAt(scale.min + (scale.max - scale.min) * i / 9),
+    ];
+    final peak = years.map((v) => v.abs()).reduce(math.max);
+    return [
+      for (final v in years)
+        switch (_Tone.of(v)) {
+          _Tone.neutral => _dim,
+          _Tone.older => _cost.withValues(alpha: .3 + .7 * v.abs() / peak),
+          _Tone.younger => _gain.withValues(alpha: .3 + .7 * v.abs() / peak),
+        },
+    ];
+  }
   const strength = [1.0, 1.0, .74, .58, .38, .38, .58, .74, 1.0, 1.0];
   return [
     for (final (i, a) in strength.indexed)
@@ -1521,6 +1544,7 @@ class _PillarBar extends StatelessWidget {
     final a = at(six), b = at(thirty);
     // Lean mass never scores, and WHOOP draws its bar grey.
     final colors = pillarBarColors(
+      pillar: pillar,
       lowerIsBetter: scale.lowerIsBetter,
       grey: plain || a == null && b == null || pillar == Pillar.leanMass,
     );

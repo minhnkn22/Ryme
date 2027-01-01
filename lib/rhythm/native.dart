@@ -40,7 +40,6 @@ import '../ui2/screens/home_screen.dart';
 import '../ui2/screens/journal_compose.dart';
 import '../ui2/screens/log_workout.dart';
 import 'live_stress.dart';
-import 'rr_history.dart';
 import 'strength_duration.dart';
 import '../ui2/screens/readiness_detail.dart';
 import '../ui2/screens/sleep_detail.dart';
@@ -142,7 +141,6 @@ class DayExtras {
   final List<TrendDay> week;
   final Map<String, NightTiming> nights;
   final int? strengthMin;
-  final StressPoint? recent;
   final List<Entry> entries;
   final DayGraph graph;
   final List<int>? zones;
@@ -179,7 +177,6 @@ class DayExtras {
     this.week = const [],
     this.nights = const {},
     this.strengthMin,
-    this.recent,
     this.entries = const [],
     this.graph = const DayGraph(),
     this.zones,
@@ -199,7 +196,6 @@ class DayExtras {
     week: week,
     nights: nights,
     strengthMin: strengthMin,
-    recent: recent,
     entries: entries,
     graph: graph,
     zones: zones,
@@ -260,21 +256,9 @@ class DayExtras {
         (await optional(() => repo.getDayStress(day)))?['stress'] as Map?;
     final night = await optional(() => repo.getDaySleepV2(day));
     final graph = dayGraph(timeline);
-    final last = graph.hr.lastIndexWhere((v) => v != null);
     final start = graph.dayStart;
     final local = repo is LocalRepositoryImpl;
     final cached = local ? await optional(() => readStressDay(day)) : null;
-    // The cached curve and the Stress Monitor are one source. Score the raw
-    // beats only when nothing has been cached for the day yet.
-    final latest =
-        start != null &&
-            last >= 0 &&
-            local &&
-            (cached?.points.isEmpty ?? true)
-        ? await optional(
-            () => readStressHistory(day, latest: start + last * 60 + 59),
-          )
-        : null;
     final windows = await optional(
       () => repo.sleepWindows(days: 7, before: dayLabelBefore(day, -1)),
     );
@@ -286,7 +270,6 @@ class DayExtras {
       journalDays: await optional(() => _journalDays(repo, day)),
       oxygenPrior: await optional(() => _oxygenBefore(repo, day)) ?? const [],
       nights: nightTimings(windows ?? const [], day),
-      recent: cached?.points.lastOrNull ?? latest?.lastOrNull,
       strengthMin: start == null
           ? null
           : strengthDuration(
@@ -320,9 +303,7 @@ class DayExtras {
 Future<Set<String>> _journalDays(LocalRepository repo, String day) async {
   final days = [for (int n = 6; n >= 0; n--) dayLabelBefore(day, n)!];
   // The range counts back from today, not from the day on show.
-  final back = DateTime.parse(
-    todayLabel(),
-  ).difference(DateTime.parse(days.first)).inDays;
+  final back = calendarDaysBetween(DateTime.parse(days.first), DateTime.now());
   final rows = await repo.getJournal(range: '${back + 2}d');
   final out = <String>{
     for (final r in rows)
@@ -431,7 +412,7 @@ DayReadings readingsOf(
   return DayReadings(
     vitalsOnly: vitalsOnly,
     nativeDay: d.whoopExport == null,
-    seed: !vitalsOnly && settled && seed != null && seed.day == d.dayId
+    seed: !vitalsOnly && seed != null && homeEligibleForSeed(seed.day, d)
         ? (
             score: seed.score,
             note: kSeedDialNote,
@@ -453,7 +434,9 @@ DayReadings readingsOf(
     week: extra.week,
     nights: settled ? extra.nights : const {},
     strengthMin: extra.strengthMin,
-    recentStress: extra.recent,
+    // An empty effective curve can mean every measured slot was excluded.
+    // Never bypass the workout/motion masks by rescoring the raw beats.
+    recentStress: extra.stressDay?.points.lastOrNull,
     performance: vendor?['whoop_performance_pct'],
     consistency: vendor?['whoop_consistency_pct'],
     sleepDebt: vendor?['whoop_debt_min'],
@@ -585,6 +568,7 @@ class _RhythmHomeState extends State<RhythmHome> {
   void _refreshScores() {
     if (!mounted) return;
     setState(() {
+      if (!SeedStore.enabled) extra = extra._with(weekSeeds: const {});
       settings = ModelSettings.load();
       projection = null;
       _modelled = null;
