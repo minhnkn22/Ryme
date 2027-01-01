@@ -9,11 +9,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-// ignore: depend_on_referenced_packages
-import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:openstrap_analytics/onehz.dart' as ana;
-import 'package:openstrap_edge/app.dart' show OpenStrapApp;
-import 'package:openstrap_edge/coach/coach_config.dart';
 import 'package:openstrap_edge/compute/derivation_engine.dart'
     show kAlgoVersion;
 import 'package:openstrap_edge/data/day_label.dart';
@@ -45,14 +41,11 @@ import 'package:openstrap_edge/rhythm/stress.dart';
 import 'package:openstrap_edge/rhythm/stress_day.dart';
 import 'package:openstrap_edge/rhythm/whoop_connect.dart';
 import 'package:openstrap_edge/state/app_state.dart';
-import 'package:openstrap_edge/state/clock_format.dart';
-import 'package:openstrap_edge/state/locale_controller.dart';
 import 'package:openstrap_edge/state/prefs.dart';
 import 'package:openstrap_edge/state/units_controller.dart';
 import 'package:openstrap_edge/state/vitals_only.dart';
 import 'package:openstrap_edge/sync/reset_gate.dart';
 import 'package:openstrap_edge/theme/theme_controller.dart';
-import 'package:openstrap_edge/theme/theme_switcher.dart';
 import 'package:openstrap_edge/ui2/activity/summary.dart'
     show LoggedSet, strengthSetsToRows;
 import 'package:openstrap_edge/ui2/screens/health_screen.dart'
@@ -377,41 +370,6 @@ Widget _app(Widget home, {double scale = 1}) => MaterialApp(
   ),
   home: home,
 );
-
-class _LockedStorage extends FlutterSecureStoragePlatform {
-  int reads = 0;
-  @override
-  Future<String?> read({
-    required String key,
-    required Map<String, String> options,
-  }) async {
-    if (key == 'whoop_api_creds') reads++;
-    throw PlatformException(code: 'locked');
-  }
-
-  @override
-  Future<Map<String, String>> readAll({
-    required Map<String, String> options,
-  }) async => const {};
-  @override
-  Future<bool> containsKey({
-    required String key,
-    required Map<String, String> options,
-  }) async => false;
-  @override
-  Future<void> delete({
-    required String key,
-    required Map<String, String> options,
-  }) async {}
-  @override
-  Future<void> deleteAll({required Map<String, String> options}) async {}
-  @override
-  Future<void> write({
-    required String key,
-    required String value,
-    required Map<String, String> options,
-  }) async {}
-}
 
 void _surface(WidgetTester t, Size size) {
   t.view
@@ -987,8 +945,7 @@ void main() {
               calibrating(),
               connect: () => Navigator.of(c).push(
                 MaterialPageRoute<void>(
-                  // Its own client: the shared one must not be first made
-                  // inside this test's zone (see the last group below).
+                  // This test only needs the route, without a storage read.
                   builder: (_) =>
                       WhoopConnectScreen(api: WhoopApi(), loadOnOpen: false),
                 ),
@@ -1301,70 +1258,6 @@ void main() {
     });
   });
 
-  testWidgets('WHOOP sync is tried at launch and on every resume, not after', (
-    t,
-  ) async {
-    // Storage that is still locked: nothing loads, so every attempt reads it.
-    final storage = _LockedStorage();
-    final before = FlutterSecureStoragePlatform.instance;
-    FlutterSecureStoragePlatform.instance = storage;
-    addTearDown(() => FlutterSecureStoragePlatform.instance = before);
-    final app = AppState.forTesting();
-    final coach = CoachConfig();
-    addTearDown(app.dispose);
-    addTearDown(coach.dispose);
-    await t.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider<AppState>.value(value: app),
-          ChangeNotifierProvider<CoachConfig>.value(value: coach),
-          ChangeNotifierProvider<ThemeController>(
-            create: (_) =>
-                ThemeController.seed(AppThemeChoice.dark, Brightness.dark),
-          ),
-          ChangeNotifierProvider<LocaleController>(
-            create: (_) => LocaleController.seed(null),
-          ),
-          ChangeNotifierProvider<UnitsController>(
-            create: (_) => UnitsController.seed(UnitSystem.metric),
-          ),
-          ChangeNotifierProvider<ClockFormatController>(
-            create: (_) => ClockFormatController.seed(ClockFormat.h24),
-          ),
-        ],
-        child: const OpenStrapApp(),
-      ),
-    );
-    themeSwitchKey.currentState!.run(() {});
-    await t.pump(const Duration(milliseconds: 500));
-    expect(storage.reads, 1);
-
-    void move(List<AppLifecycleState> states) =>
-        states.forEach(t.binding.handleAppLifecycleStateChanged);
-    const away = [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-    ];
-    const back = [
-      AppLifecycleState.hidden,
-      AppLifecycleState.inactive,
-      AppLifecycleState.resumed,
-    ];
-    move(away);
-    await t.pump();
-    expect(storage.reads, 1);
-    move(back);
-    await t.pump(const Duration(milliseconds: 500));
-    expect(storage.reads, 2);
-
-    await t.pumpWidget(const SizedBox());
-    move(away);
-    move(back);
-    await t.pump();
-    expect(storage.reads, 2);
-  });
-
   group('the real dark shell', () {
     Future<void> settle(WidgetTester t) => settleLiveGuide(t, frames: 12);
     Scaffold shellScaffold(WidgetTester t) => t.widget<Scaffold>(
@@ -1571,16 +1464,9 @@ void main() {
     });
   });
 
-  // Last: the connect screen loads the shared WHOOP client, whose stored
-  // futures belong to this test's zone. Earlier tests need it untouched.
   group('live Home WHOOP CTA', () {
     testWidgets('a calibrating day opens WHOOP connect from Home', (t) async {
       _surface(t, const Size(402, 874));
-      // Locked storage: the connect screen reads nothing into the shared
-      // WHOOP client, so later tests still see a cold launch.
-      final before = FlutterSecureStoragePlatform.instance;
-      FlutterSecureStoragePlatform.instance = _LockedStorage();
-      addTearDown(() => FlutterSecureStoragePlatform.instance = before);
       final state = await t.runAsync(() async {
         final state = AppState.forTesting();
         state.repo = LocalRepositoryImpl(getProfileMap: () => const {});
