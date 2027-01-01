@@ -123,17 +123,17 @@ void main() {
       final type = _typeOf[m.group(1)]!;
       final expr = m.group(2)!;
       final line = e.value.substring(0, m.start).split('\n').length;
+      final id = '${_base(e.key)}|$expr|$type';
+      if (_dynamicReads.containsKey(id)) {
+        dynamicSeen.add(id);
+        continue;
+      }
       final key = resolve(e.key, expr);
       if (key != null) {
         ((reads[key] ??= {})[type] ??= {}).add('${e.key}:$line');
         continue;
       }
-      final id = '${_base(e.key)}|$expr|$type';
-      if (_dynamicReads.containsKey(id)) {
-        dynamicSeen.add(id);
-      } else {
-        unlisted.add('${e.key}:$line  $expr  ($type)');
-      }
+      unlisted.add('${e.key}:$line  $expr  ($type)');
     }
   }
 
