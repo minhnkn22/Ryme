@@ -189,6 +189,12 @@ class ParityCopy {
     return '$h:$m hrs';
   }
 
+  // ── Home: Calibration WHOOP import CTA ────────────────────────────────────
+  static const skipCalibrationTitle = 'Skip the 14-night wait';
+  static const skipCalibrationBody =
+      'Connect your WHOOP account or import a WHOOP export to seed Recovery from your existing history right away.';
+  static const skipCalibrationAction = 'Connect WHOOP or import history';
+
   // ── Shared breakdown & error states ───────────────────────────────────────
   static const inclMuscular = 'Incl. muscular';
   static const cardioStrain = 'Cardio strain';
