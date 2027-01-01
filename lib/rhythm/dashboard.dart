@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -29,6 +31,10 @@ class Dashboard extends StatefulWidget {
   final ValueChanged<String>? journalDay;
   final VoidCallback? insights;
 
+  /// Opens WHOOP account connection and history import. Offered on today's
+  /// Home while Recovery is still calibrating; null never offers it.
+  final VoidCallback? connect;
+
   /// [badge] sits under a dial, [details] under a breakdown's contributors.
   final ScoreSlot? badge, details;
   const Dashboard({
@@ -48,6 +54,7 @@ class Dashboard extends StatefulWidget {
     this.alarm,
     this.journalDay,
     this.insights,
+    this.connect,
     this.badge,
     this.details,
   });
@@ -67,6 +74,20 @@ class _DashboardState extends State<Dashboard> {
 
   DayReadings get data => widget.data;
   ValueChanged<Destination> get open => widget.open;
+
+  /// Today's Recovery is still calibrating on this phone's own nights: no
+  /// native score, no export, no estimate standing in, and nothing syncing.
+  /// Only then can WHOOP history shorten the wait, so only then is it offered.
+  bool get _calibrating =>
+      widget.today &&
+      widget.connect != null &&
+      !data.vitalsOnly &&
+      data.nativeDay &&
+      data.recovery == null &&
+      !data.exportedRecovery &&
+      !data.seeded &&
+      !data.provisional &&
+      !data.sleepPending;
 
   @override
   void didUpdateWidget(Dashboard old) {
@@ -138,22 +159,25 @@ class _DashboardState extends State<Dashboard> {
         : null;
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 40),
+      padding: EdgeInsets.fromLTRB(16, 6, 16, floatingBarClearance(context)),
       children: [
         _header(),
-        const SizedBox(height: 19),
+        const SizedBox(height: 16),
         const Center(child: logo),
-        const SizedBox(height: 21),
+        const SizedBox(height: 18),
         ...widget.notices,
         Row(
           key: _rings,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (final (i, score) in scores.indexed) ...[
-              if (i > 0) const SizedBox(width: 18),
+              if (i > 0) const SizedBox(width: 10),
               Expanded(
                 child: Dial(
                   score,
+                  // WHOOP's rings are smaller than their column, with wide
+                  // gaps; the label still gets the whole column.
+                  ringScale: .8,
                   // The target is cardio only, so it has no place on a dial
                   // that also counts lifting.
                   target: i == 2 && !data.strainBlended ? data.target : null,
@@ -167,7 +191,7 @@ class _DashboardState extends State<Dashboard> {
           const SizedBox(height: 14),
           Center(child: badge),
         ],
-        const SizedBox(height: 25),
+        const SizedBox(height: 22),
         if (today) ...[_insight(), const SizedBox(height: 18)],
         IntrinsicHeight(
           child: Row(
@@ -298,8 +322,9 @@ class _DashboardState extends State<Dashboard> {
       decoration: const BoxDecoration(
         borderRadius: curve,
         boxShadow: [
+          // WHOOP's second card peeking out under the first.
           BoxShadow(
-            color: Color(0xff1b1f22),
+            color: Color(0xff161b1f),
             spreadRadius: -6,
             offset: Offset(0, 13),
           ),
@@ -311,32 +336,105 @@ class _DashboardState extends State<Dashboard> {
         ],
       ),
       child: Panel(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    data.heading,
-                    style: body.copyWith(
-                      fontWeight: FontWeight.w800,
-                      color: white,
-                    ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        data.heading,
+                        style: body.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: white,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(data.summary, style: body),
+                    ],
                   ),
-                  const SizedBox(height: 5),
-                  Text(data.summary, style: body),
-                ],
-              ),
+                ),
+                const SizedBox(width: 12),
+                const Icon(LucideIcons.chevronRight, color: subtle, size: 17),
+              ],
             ),
-            const SizedBox(width: 12),
-            const Icon(LucideIcons.chevronRight, color: subtle, size: 17),
+            if (_calibrating) ...[
+              const SizedBox(height: 16),
+              const Divider(height: 1, color: Colors.white10),
+              const SizedBox(height: 16),
+              _skipWait(),
+            ],
           ],
         ),
         tap: () => open(Destination.plan),
         padding: const EdgeInsets.fromLTRB(18, 18, 14, 20),
       ),
+    ),
+  );
+
+  /// WHOOP history can seed Recovery instead of waiting out the baseline.
+  Widget _skipWait() => Padding(
+    padding: const EdgeInsets.only(right: 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(LucideIcons.history, color: ice, size: 18),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                ParityCopy.skipCalibrationTitle,
+                style: body.copyWith(fontWeight: FontWeight.w800, color: white),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          ParityCopy.skipCalibrationBody,
+          style: body.copyWith(fontSize: 14, color: subtle),
+        ),
+        const SizedBox(height: 14),
+        Material(
+          color: white,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: widget.connect,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(LucideIcons.link2, color: sheet, size: 18),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        ParityCopy.skipCalibrationAction,
+                        textAlign: TextAlign.center,
+                        style: body.copyWith(
+                          color: sheet,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -943,114 +1041,147 @@ class RhythmBar extends StatelessWidget {
   final ValueChanged<int> select;
   final VoidCallback coach;
 
-  static const _glass = BoxDecoration(
+  /// WHOOP 5.84.0's frosted obsidian: translucent, so the page scrolling
+  /// underneath stays visible through the blur.
+  static const _pill = BorderRadius.all(Radius.circular(32));
+  static const _rim = BorderSide(color: Color(0x24ffffff));
+  static const _frost = BoxDecoration(
     gradient: LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: [Color(0xff232c33), Color(0xff171d22)],
+      colors: [Color(0xbd1c252b), Color(0xd113191e)],
     ),
-    borderRadius: BorderRadius.all(Radius.circular(32)),
-    border: Border.fromBorderSide(BorderSide(color: Color(0xff313c44))),
+    borderRadius: _pill,
+    border: Border.fromBorderSide(_rim),
+  );
+  static const _depth = BoxDecoration(
+    borderRadius: _pill,
     boxShadow: [
-      BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 6)),
+      BoxShadow(color: Color(0x40000000), blurRadius: 24, offset: Offset(0, 8)),
     ],
   );
 
+  /// The Coach orb: the same glass, tinted, with its soft radial halo.
+  static const _orb = BoxDecoration(
+    shape: BoxShape.circle,
+    border: Border.fromBorderSide(BorderSide(color: ice)),
+    gradient: RadialGradient(
+      center: Alignment(-.35, -.45),
+      radius: .95,
+      colors: [Color(0xd9323c79), Color(0xd113191e)],
+    ),
+  );
+  static const _halo = BoxDecoration(
+    shape: BoxShape.circle,
+    boxShadow: [
+      BoxShadow(color: Color(0x886366ff), blurRadius: 14),
+      BoxShadow(color: Color(0x40000000), blurRadius: 24, offset: Offset(0, 8)),
+    ],
+  );
+  static final _blur = ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20);
+
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: sheet,
-    child: SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: DecoratedBox(
-                decoration: _glass,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Row(
-                    children: [
-                      for (final (i, t) in const [
-                        (LucideIcons.house, ParityCopy.navHome),
-                        (LucideIcons.heartPulse, ParityCopy.navHealth),
-                        (LucideIcons.users, ParityCopy.navCommunity),
-                        (LucideIcons.menu, ParityCopy.navMore),
-                      ].indexed)
-                        Expanded(
-                          child: Semantics(
-                            selected: i == index,
-                            button: true,
-                            child: InkWell(
-                              borderRadius: const BorderRadius.all(
-                                Radius.circular(32),
-                              ),
-                              onTap: () => select(i),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 11,
-                                  horizontal: 4,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      t.$1,
-                                      color: i == index ? white : subtle,
-                                      size: 22,
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: DecoratedBox(
+              decoration: _depth,
+              child: ClipRRect(
+                borderRadius: _pill,
+                child: BackdropFilter(
+                  filter: _blur,
+                  child: DecoratedBox(
+                    decoration: _frost,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Row(
+                        children: [
+                          for (final (i, t) in const [
+                            (LucideIcons.house, ParityCopy.navHome),
+                            (LucideIcons.heartPulse, ParityCopy.navHealth),
+                            (LucideIcons.users, ParityCopy.navCommunity),
+                            (LucideIcons.menu, ParityCopy.navMore),
+                          ].indexed)
+                            Expanded(
+                              child: Semantics(
+                                selected: i == index,
+                                button: true,
+                                child: InkWell(
+                                  borderRadius: _pill,
+                                  onTap: () => select(i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 11,
+                                      horizontal: 4,
                                     ),
-                                    const SizedBox(height: 4),
-                                    FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        t.$2,
-                                        style: body.copyWith(
-                                          fontSize: 11,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          t.$1,
                                           color: i == index ? white : subtle,
+                                          size: 22,
                                         ),
-                                      ),
+                                        const SizedBox(height: 4),
+                                        FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            t.$2,
+                                            style: body.copyWith(
+                                              fontSize: 11,
+                                              color: i == index
+                                                  ? white
+                                                  : subtle,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.fromBorderSide(BorderSide(color: ice)),
-                boxShadow: [
-                  BoxShadow(color: Color(0x886366ff), blurRadius: 14),
-                ],
-                gradient: LinearGradient(colors: [Color(0xff323c79), sheet]),
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: coach,
-                  child: const SizedBox.square(
-                    dimension: 56,
-                    child: Icon(
-                      LucideIcons.sparkles,
-                      color: white,
-                      size: 23,
-                      semanticLabel: ParityCopy.navCoach,
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 10),
+          DecoratedBox(
+            decoration: _halo,
+            child: ClipOval(
+              child: BackdropFilter(
+                filter: _blur,
+                child: DecoratedBox(
+                  decoration: _orb,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: coach,
+                      child: const SizedBox.square(
+                        dimension: 56,
+                        child: Icon(
+                          LucideIcons.sparkles,
+                          color: white,
+                          size: 23,
+                          semanticLabel: ParityCopy.navCoach,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     ),
   );

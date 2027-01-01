@@ -36,7 +36,7 @@ class MorePage extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     decoration: sky,
     child: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, floatingBarClearance(context)),
       children: [
         Text('More', style: title.copyWith(fontSize: 29)),
         for (final (name, items) in const [
@@ -143,7 +143,7 @@ class HealthLanding extends StatelessWidget {
     };
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, floatingBarClearance(context)),
       children: [
         Center(
           child: Semantics(
@@ -376,7 +376,7 @@ class _CirclePageState extends State<CirclePage> {
     return Container(
       decoration: sky,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, floatingBarClearance(c)),
         children: [
           Row(
             children: [

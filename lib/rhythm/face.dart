@@ -5,10 +5,21 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'day.dart';
 import 'parity_copy.dart';
 
+// [tile] is WHOOP 5.84.0's deep obsidian card, the same surface the Health
+// landing's cards use, so Home and Health read as one app.
 const sheet = Color(0xff101416),
-    tile = Color(0xff212629),
+    tile = Color(0xff181e24),
     subtle = Color(0xffabb5bd),
     white = Colors.white;
+
+/// The crisp 1 px rim every [tile] card carries.
+const hairline = Color(0xff263038);
+
+/// Bottom padding for a scrolling Rhythm page, so its last card clears the
+/// floating bottom bar. Inside the dark shell the body runs under that bar and
+/// its bottom inset already includes the bar and the home indicator.
+double floatingBarClearance(BuildContext context) =>
+    math.max(116, MediaQuery.paddingOf(context).bottom + 24);
 const sky = BoxDecoration(
   gradient: LinearGradient(
     begin: Alignment.topCenter,
@@ -61,7 +72,10 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: color,
-    borderRadius: curve,
+    shape: RoundedRectangleBorder(
+      borderRadius: curve,
+      side: color == tile ? const BorderSide(color: hairline) : BorderSide.none,
+    ),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
       onTap: tap,
@@ -75,57 +89,71 @@ class Dial extends StatelessWidget {
   final bool big;
   final num? target;
   final VoidCallback? onTap;
+
+  /// The ring's share of the available width. Home draws WHOOP's smaller,
+  /// wider-spaced rings while the label keeps the whole column.
+  final double ringScale;
   const Dial(
     this.score, {
     super.key,
     this.big = false,
     this.onTap,
     this.target,
+    this.ringScale = 1,
   });
   @override
   Widget build(BuildContext context) {
     final muted = _unsettled(score);
-    final ring = AspectRatio(
-      aspectRatio: 1,
-      child: CustomPaint(
-        painter: _Arc(score.fraction, muted ? subtle : score.color, target),
-        child: Center(
-          child: FractionallySizedBox(
-            widthFactor: big ? .70 : .72,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Column(
-                children: [
-                  if (big) ...[
-                    const Opacity(opacity: .58, child: logo),
-                    const SizedBox(height: 6),
+    final ring = FractionallySizedBox(
+      widthFactor: ringScale,
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: CustomPaint(
+          painter: _Arc(
+            score.fraction,
+            muted ? subtle : score.color,
+            target,
+            hero: !big,
+          ),
+          child: Center(
+            child: FractionallySizedBox(
+              widthFactor: big ? .70 : .72,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  children: [
+                    if (big) ...[
+                      const Opacity(opacity: .58, child: logo),
+                      const SizedBox(height: 6),
+                    ],
+                    Text.rich(
+                      TextSpan(
+                        text: score.number,
+                        children: [
+                          TextSpan(
+                            text: score.unit,
+                            style: TextStyle(fontSize: big ? 42 : 20),
+                          ),
+                        ],
+                      ),
+                      style: TextStyle(
+                        fontSize: big ? 76 : 32,
+                        fontWeight: FontWeight.w800,
+                        height: 1.12,
+                        letterSpacing: big ? -2 : -.9,
+                        color: muted ? subtle : white,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (big) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        score.detail.toUpperCase(),
+                        style: micro.copyWith(fontSize: 15),
+                      ),
+                    ],
                   ],
-                  Text.rich(
-                    TextSpan(
-                      text: score.number,
-                      children: [
-                        TextSpan(
-                          text: score.unit,
-                          style: TextStyle(fontSize: big ? 42 : 20),
-                        ),
-                      ],
-                    ),
-                    style: TextStyle(
-                      fontSize: big ? 76 : 32,
-                      fontWeight: FontWeight.w800,
-                      height: 1.12,
-                      letterSpacing: big ? -2 : -.9,
-                      color: muted ? subtle : white,
-                    ),
-                  ),
-                  if (big) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      score.detail.toUpperCase(),
-                      style: micro.copyWith(fontSize: 15),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
           ),
@@ -144,7 +172,7 @@ class Dial extends StatelessWidget {
           children: [
             ring,
             if (!big) ...[
-              const SizedBox(height: 9),
+              const SizedBox(height: 8),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Row(
@@ -398,21 +426,35 @@ class HealthMonitorCard extends StatelessWidget {
   }
 }
 
+/// WHOOP 5.84.0's ring track: a faint white over whatever card it sits on.
+const _track = Color(0x21ffffff);
+
 class _Arc extends CustomPainter {
   final double? value;
   final Color color;
   final num? target;
   final double? stroke;
-  const _Arc(this.value, this.color, this.target, {this.stroke});
+
+  /// A Home-size ring: WHOOP's sleek ~7 pt stroke, never heavier.
+  final bool hero;
+  const _Arc(
+    this.value,
+    this.color,
+    this.target, {
+    this.stroke,
+    this.hero = false,
+  });
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero),
-        width = stroke ?? size.width * .065,
+        width =
+            stroke ??
+            (hero ? math.min(7.0, size.width * .075) : size.width * .065),
         r = (size.width - width) / 2;
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = width
-      ..color = const Color(0xff353e43);
+      ..color = _track;
     canvas.drawCircle(c, r, paint);
     if (value != null && value! > 0) {
       paint
@@ -434,13 +476,15 @@ class _Arc extends CustomPainter {
     if (target != null && target! > 0 && target! <= 21) {
       final a = 2 * math.pi * target! / 21 - math.pi / 2;
       final dir = Offset(math.cos(a), math.sin(a));
+      // A thin ring still needs a tick that reads at a glance.
+      final reach = width * (hero ? .8 : .55);
       canvas.drawLine(
-        c + dir * (r - width * .55),
-        c + dir * (r + width * .55),
+        c + dir * (r - reach),
+        c + dir * (r + reach),
         paint
           ..color = white
           ..strokeCap = StrokeCap.butt
-          ..strokeWidth = width * .22,
+          ..strokeWidth = hero ? math.max(2.0, width * .28) : width * .22,
       );
     }
   }
@@ -450,7 +494,8 @@ class _Arc extends CustomPainter {
       value != old.value ||
       color != old.color ||
       target != old.target ||
-      stroke != old.stroke;
+      stroke != old.stroke ||
+      hero != old.hero;
 }
 
 class HealthMetrics extends StatelessWidget {

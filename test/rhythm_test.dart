@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/local_repository.dart';
@@ -40,6 +42,27 @@ class _Partial extends _Repo {
 }
 
 void main() {
+  test('cards and the frosted bar keep their text well above AA', () {
+    double contrast(Color a, Color b) {
+      final (x, y) = (a.computeLuminance(), b.computeLuminance());
+      return (math.max(x, y) + .05) / (math.min(x, y) + .05);
+    }
+
+    // Both ends of the bar's frost, laid over the darkest and the lightest
+    // surface that scrolls beneath it.
+    for (final under in [sheet, tile]) {
+      for (final frost in const [Color(0xbd1c252b), Color(0xd113191e)]) {
+        final glass = Color.alphaBlend(frost, under);
+        expect(contrast(subtle, glass), greaterThan(7), reason: '$under');
+        expect(contrast(white, glass), greaterThan(12), reason: '$under');
+      }
+    }
+    expect(contrast(subtle, tile), greaterThan(7));
+    expect(contrast(white, tile), greaterThan(12));
+    // The rim is visible but never louder than the card's text.
+    expect(contrast(hairline, tile), greaterThan(1.2));
+    expect(contrast(hairline, tile), lessThan(contrast(subtle, tile)));
+  });
   testWidgets('comparison shows real pairs and distinguishes missing scores', (
     tester,
   ) async {

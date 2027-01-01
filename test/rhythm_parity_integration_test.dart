@@ -21,6 +21,7 @@ import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/data/journal_fields.dart';
 import 'package:openstrap_edge/data/local_repository_impl.dart';
 import 'package:openstrap_edge/import/whoop_import.dart';
+import 'package:openstrap_edge/integrations/whoop_api.dart' show WhoopApi;
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/models/metric.dart';
 import 'package:openstrap_edge/rhythm/dashboard.dart';
@@ -343,6 +344,7 @@ Widget _dashboard(
   void Function(Destination)? open,
   void Function(String)? journalDay,
   VoidCallback? insights,
+  VoidCallback? connect,
   ScoreSlot? badge,
   ScoreSlot? details,
 }) => Scaffold(
@@ -357,6 +359,7 @@ Widget _dashboard(
     open: open ?? (_) {},
     journalDay: journalDay,
     insights: insights,
+    connect: connect,
     badge: badge,
     details: details,
   ),
@@ -762,17 +765,20 @@ void main() {
 
   test('Home uses only completed, unmasked points from the monitor', () {
     final start = localDayStartSec(_day)!;
-    DayReadings home(bool masked) => readingsOf(_home(), DayExtras(
-      stressDay: buildStressDay(
-        day: _day,
-        start: start,
-        end: start + 600,
-        throughTs: start + 300,
-        rawScores: const [15, 25],
-        motionFlags: [masked, false],
-        isFinal: false,
+    DayReadings home(bool masked) => readingsOf(
+      _home(),
+      DayExtras(
+        stressDay: buildStressDay(
+          day: _day,
+          start: start,
+          end: start + 600,
+          throughTs: start + 300,
+          rawScores: const [15, 25],
+          motionFlags: [masked, false],
+          isFinal: false,
+        ),
       ),
-    ));
+    );
     expect(home(false).recentStress?.score, 1.5);
     expect(home(true).recentStress, isNull);
   });
@@ -940,6 +946,96 @@ void main() {
     });
   });
 
+  group('Home calibration WHOOP CTA', () {
+    final cta = [
+      ParityCopy.skipCalibrationTitle,
+      ParityCopy.skipCalibrationBody,
+      ParityCopy.skipCalibrationAction,
+    ];
+    DayReadings calibrating() => readingsOf(_home(), const DayExtras());
+
+    testWidgets('a calibrating day offers WHOOP history, verbatim', (t) async {
+      _surface(t, const Size(402, 874));
+      final opened = <Destination>[];
+      var connects = 0;
+      final data = calibrating();
+      expect(data.scores[1].note, 'Calibrating');
+      expect(data.seeded, isFalse);
+      await t.pumpWidget(
+        _app(_dashboard(data, open: opened.add, connect: () => connects++)),
+      );
+      for (final text in cta) {
+        expect(find.text(text), findsOneWidget, reason: text);
+      }
+      await t.tap(find.text(ParityCopy.skipCalibrationAction));
+      await t.pumpAndSettle();
+      expect(connects, 1);
+      // The button is its own target, not the card's plan tap.
+      expect(opened, isEmpty);
+      // The rest of the card still opens the plan.
+      await t.tap(find.text(data.heading));
+      await t.pumpAndSettle();
+      expect(opened, [Destination.plan]);
+    });
+
+    testWidgets('the CTA opens the WHOOP connect screen', (t) async {
+      _surface(t, const Size(402, 874));
+      await t.pumpWidget(
+        _app(
+          Builder(
+            builder: (c) => _dashboard(
+              calibrating(),
+              connect: () => Navigator.of(c).push(
+                MaterialPageRoute<void>(
+                  // Its own client: the shared one must not be first made
+                  // inside this test's zone (see the last group below).
+                  builder: (_) =>
+                      WhoopConnectScreen(api: WhoopApi(), loadOnOpen: false),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text(ParityCopy.skipCalibrationAction));
+      await t.pumpAndSettle();
+      expect(find.byType(WhoopConnectScreen), findsOneWidget);
+    });
+
+    testWidgets('gone once seeded, native, exported, past, held or hidden', (
+      t,
+    ) async {
+      _surface(t, const Size(402, 2600));
+      final cases = <String, (DayReadings, bool)>{
+        'seeded': (readingsOf(_home(), const DayExtras(), seed: _seed()), true),
+        'native': (readingsOf(_home(readiness: 71), const DayExtras()), true),
+        'exported': (
+          readingsOf(
+            _home(whoopExport: const {'readiness': 55}),
+            const DayExtras(),
+          ),
+          true,
+        ),
+        'past date': (calibrating(), false),
+        'vitals only': (
+          readingsOf(_home(), const DayExtras(), vitalsOnly: true),
+          true,
+        ),
+      };
+      for (final MapEntry(key: name, value: (data, today)) in cases.entries) {
+        await t.pumpWidget(
+          _app(_dashboard(data, today: today, connect: () {})),
+        );
+        for (final text in cta) {
+          expect(find.text(text), findsNothing, reason: '$name: $text');
+        }
+      }
+      // Without a way to connect there is nothing to offer.
+      await t.pumpWidget(_app(_dashboard(calibrating())));
+      expect(find.text(ParityCopy.skipCalibrationAction), findsNothing);
+    });
+  });
+
   group('layout', () {
     for (final size in const [
       Size(320, 568),
@@ -969,7 +1065,9 @@ void main() {
           }
 
           Widget shell(int index, Widget body) => Scaffold(
-            body: SafeArea(child: body),
+            // As in the dark shell: the page runs on under the floating bar.
+            extendBody: true,
+            body: SafeArea(bottom: false, child: body),
             bottomNavigationBar: RhythmBar(
               index: index,
               select: (_) {},
@@ -984,6 +1082,15 @@ void main() {
                 _shownDay,
                 insights: () {},
                 badge: (_, _, _) => SeedRecoveryBadge(seed: _seed()),
+              ),
+            ),
+          );
+          await walk(
+            shell(
+              0,
+              _dashboard(
+                readingsOf(_home(), const DayExtras()),
+                connect: () {},
               ),
             ),
           );
@@ -1260,7 +1367,78 @@ void main() {
 
   group('the real dark shell', () {
     Future<void> settle(WidgetTester t) => settleLiveGuide(t, frames: 12);
+    Scaffold shellScaffold(WidgetTester t) => t.widget<Scaffold>(
+      find.byWidgetPredicate(
+        (w) => w is Scaffold && w.bottomNavigationBar != null,
+      ),
+    );
 
+    /// The last card of a page scrolled to its end sits above the bar.
+    void clearsBar(WidgetTester t, Type page) {
+      final list = t.widget<ListView>(
+        find
+            .descendant(of: find.byType(page), matching: find.byType(ListView))
+            .first,
+      );
+      final bar = t.getRect(find.byType(RhythmBar));
+      final pill = t.getRect(
+        find
+            .descendant(
+              of: find.byType(RhythmBar),
+              matching: find.byType(BackdropFilter),
+            )
+            .first,
+      );
+      final screen = t.view.physicalSize / t.view.devicePixelRatio;
+      expect(bar.bottom, screen.height);
+      expect(
+        screen.height - list.padding!.resolve(TextDirection.ltr).bottom,
+        lessThan(pill.top),
+        reason: '$page',
+      );
+    }
+
+    testWidgets('the dark bar floats as frosted glass over the page', (
+      t,
+    ) async {
+      tolerateKnownNextOverflows();
+      final app = await pumpLiveGuideApp(
+        t,
+        brightness: Brightness.dark,
+        size: const Size(402, 874),
+      );
+      expect(shellScaffold(t).extendBody, isTrue);
+      expect(shellScaffold(t).bottomNavigationBar, isA<RhythmBar>());
+      // The pill and the Coach orb each blur what scrolls beneath them.
+      expect(
+        find.descendant(
+          of: find.byType(RhythmBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(RhythmBar),
+          matching: find.byType(ColoredBox),
+        ),
+        findsNothing,
+      );
+      // The page runs to the bottom edge, under the bar.
+      expect(
+        t.getRect(find.byType(Dashboard)).bottom,
+        t.getRect(find.byType(RhythmBar)).bottom,
+      );
+      clearsBar(t, Dashboard);
+      await t.tap(find.text(ParityCopy.navHealth));
+      await settle(t);
+      clearsBar(t, HealthLanding);
+      await t.tap(find.text(ParityCopy.navMore));
+      await settle(t);
+      clearsBar(t, MorePage);
+      expect(t.takeException(), isNull);
+      app.dispose();
+    });
     testWidgets('Home, Health, More and back', (t) async {
       tolerateKnownNextOverflows();
       final app = await pumpLiveGuideApp(t, brightness: Brightness.dark);
@@ -1313,6 +1491,9 @@ void main() {
             )
             .first,
       );
+      // The page runs on under the floating bar: bring the row clear of it.
+      await Scrollable.ensureVisible(t.element(details), alignment: .5);
+      await settle(t);
       await t.tap(details);
       await settle(t);
       expect(find.byType(HealthScreen), findsOneWidget);
@@ -1358,6 +1539,9 @@ void main() {
     testWidgets('the light theme keeps the full Health screen', (t) async {
       tolerateKnownNextOverflows();
       final app = await pumpLiveGuideApp(t);
+      // Light keeps its solid bar and the page stops above it.
+      expect(shellScaffold(t).extendBody, isFalse);
+      expect(find.byType(RhythmBar), findsNothing);
       await t.tap(find.text('Health').last);
       await settle(t);
       expect(find.byType(HealthScreen), findsOneWidget);
@@ -1384,6 +1568,93 @@ void main() {
       VitalsOnlyMode.instance.set(false);
       await settle(t);
       app.dispose();
+    });
+  });
+
+  // Last: the connect screen loads the shared WHOOP client, whose stored
+  // futures belong to this test's zone. Earlier tests need it untouched.
+  group('live Home WHOOP CTA', () {
+    testWidgets('a calibrating day opens WHOOP connect from Home', (t) async {
+      _surface(t, const Size(402, 874));
+      // Locked storage: the connect screen reads nothing into the shared
+      // WHOOP client, so later tests still see a cold launch.
+      final before = FlutterSecureStoragePlatform.instance;
+      FlutterSecureStoragePlatform.instance = _LockedStorage();
+      addTearDown(() => FlutterSecureStoragePlatform.instance = before);
+      final state = await t.runAsync(() async {
+        final state = AppState.forTesting();
+        state.repo = LocalRepositoryImpl(getProfileMap: () => const {});
+        Widget home(String today, {HomeData? data}) => MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppState>.value(value: state),
+            ChangeNotifierProvider<UnitsController>(
+              create: (_) => UnitsController.seed(UnitSystem.metric),
+            ),
+            ChangeNotifierProvider<ThemeController>(
+              create: (_) =>
+                  ThemeController.seed(AppThemeChoice.dark, Brightness.dark),
+            ),
+          ],
+          child: _app(
+            Scaffold(
+              body: RhythmHome(
+                data: data ?? _home(day: today),
+                day: today,
+                days: [today],
+                goDay: (_) {},
+                notices: const [],
+                loading: false,
+              ),
+            ),
+          ),
+        );
+        Future<void> settle() async {
+          for (int i = 0; i < 20; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            await t.pump(const Duration(milliseconds: 50));
+          }
+        }
+
+        // Today, with no WHOOP history: nothing can stand in yet.
+        final today = todayLabel();
+        // A night still in progress hides the score, and an established
+        // baseline has no wait to skip: neither is offered the shortcut.
+        for (final other in [
+          HomeData(
+            dayId: today,
+            recoveryState: 'night_in_progress',
+            readiness: const Metric(value: 70),
+          ),
+          HomeData(
+            dayId: today,
+            readiness: const Metric(note: 'unstable_baseline:z=7,cap=5'),
+          ),
+        ]) {
+          await t.pumpWidget(home(today, data: other));
+          await settle();
+          expect(t.widget<Dashboard>(find.byType(Dashboard)).connect, isNull);
+          expect(find.text(ParityCopy.skipCalibrationTitle), findsNothing);
+        }
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(home(today));
+        await settle();
+        final data = t.widget<Dashboard>(find.byType(Dashboard)).data;
+        expect(data.seeded, isFalse);
+        expect(data.recovery, isNull);
+        final action = find.text(ParityCopy.skipCalibrationAction);
+        expect(find.text(ParityCopy.skipCalibrationTitle), findsOneWidget);
+        await _reveal(t, action);
+        return state;
+      });
+      // In the test's own zone, so the connect screen's storage read settles
+      // before the test ends.
+      await t.tap(find.text(ParityCopy.skipCalibrationAction));
+      for (int i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byType(WhoopConnectScreen), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      state!.dispose();
     });
   });
 }
