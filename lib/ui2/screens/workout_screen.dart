@@ -14,7 +14,6 @@ import '../../l10n/display_text.dart';
 // fixes it.
 
 import 'dart:async' show unawaited;
-import 'dart:convert' show utf8;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -48,6 +47,7 @@ import '../activity/picker.dart';
 import '../activity/poster.dart' show PosterStatRow;
 import '../activity/setup.dart';
 import '../activity/stopwatch.dart';
+import '../activity/strength_log_rows.dart';
 import '../activity/strength_progress.dart';
 import '../activity/summary.dart';
 import '../activity/zones.dart' show ZonesDetail;
@@ -1965,12 +1965,12 @@ Future<Map<String, SetHistory>> loadSetHistory() async {
     for (final row in candidates.previous) {
       final key = row['exercise_key'] as String?;
       if (key == null || previous.containsKey(key)) continue;
-      previous[key] = _logFrom([row]).sets.single;
+      previous[key] = strengthLogFromRows([row]).sets.single;
     }
     for (final row in candidates.best) {
       final key = row['exercise_key'] as String?;
       if (key == null || best.containsKey(key)) continue;
-      best[key] = _logFrom([row]).sets.single;
+      best[key] = strengthLogFromRows([row]).sets.single;
     }
     for (final key in {...previous.keys, ...best.keys}) {
       history[key] = SetHistory(previous: previous[key], best: best[key]);
@@ -2273,7 +2273,7 @@ Future<ActivityResult> _detailOf(AppState app, _PastWorkout w) async {
   }
   try {
     final sets = await LocalDb.strengthSets(w.id);
-    if (sets.isNotEmpty) out = out.copyWith(strength: _logFrom(sets));
+    if (sets.isNotEmpty) out = out.copyWith(strength: strengthLogFromRows(sets));
   } catch (_) {
     /* no sets is a normal session */
   }
@@ -2285,36 +2285,6 @@ Future<ActivityResult> _detailOf(AppState app, _PastWorkout w) async {
   }
   return out;
 }
-
-String _parseNote(Object? val) {
-  if (val == null) return '';
-  if (val is String) return val;
-  if (val is List<int>) {
-    try {
-      return utf8.decode(val, allowMalformed: true);
-    } catch (_) {
-      return '';
-    }
-  }
-  return '$val';
-}
-
-/// `strength_set` rows → the log the summary renders. `load_kg` stays null
-/// when it was null: a bodyweight set is not a zero-kilo set.
-StrengthLog _logFrom(List<Map<String, Object?>> rows) => StrengthLog([
-      for (final r in rows)
-        LoggedSet(
-          (r['exercise_key'] as String?) ?? '',
-          (r['reps'] as num?)?.toInt() ?? 0,
-          loadKg: (r['load_kg'] as num?)?.toDouble(),
-          rpe: (r['rpe'] as num?)?.toInt(),
-          restSec: (r['rest_sec'] as num?)?.toInt(),
-          holdSec: (r['hold_sec'] as num?)?.toInt(),
-          note: _parseNote(r['note']),
-          at: DateTime.fromMillisecondsSinceEpoch(
-              ((r['at_ts'] as num?)?.toInt() ?? 0) * 1000),
-        ),
-    ]);
 
 // ── the data this screen reads ─────────────────────────────────────────────
 
@@ -2820,7 +2790,7 @@ Future<_WorkoutData> _loadWorkoutData(AppState app) async {
       if (slot == null || w.id.isEmpty || w.importedFrom != null) continue;
       tonnageJobs.add(LocalDb.strengthSets(w.id).then((rows) {
         if (rows.isEmpty) return;
-        final log = _logFrom(rows);
+        final log = strengthLogFromRows(rows);
         if (log.hasUnloadedSets) tonnagePartial = true;
         final v = log.volumeKg;
         if (v == null) return; // bodyweight-only session: no kilos to add
