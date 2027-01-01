@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'day.dart';
+import 'parity_copy.dart';
 
 const sheet = Color(0xff101416),
     tile = Color(0xff212629),
@@ -83,7 +84,7 @@ class Dial extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
-    final muted = score.note == 'Syncing' || score.note == 'Provisional';
+    final muted = _unsettled(score);
     final ring = AspectRatio(
       aspectRatio: 1,
       child: CustomPaint(
@@ -173,15 +174,240 @@ class Dial extends StatelessWidget {
   }
 }
 
+/// The compact ring row pinned under the status bar once the three dials have
+/// scrolled away. Anything that is not a plain native score says so.
+class MiniRings extends StatelessWidget {
+  const MiniRings(this.data, {super.key, required this.open});
+  final DayReadings data;
+  final ValueChanged<Score> open;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: [0, .8, 1],
+        colors: [Color(0xff232d34), Color(0xf2182024), Color(0x00101416)],
+      ),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
+      child: Row(
+        children: [
+          for (final score in data.scores)
+            Expanded(
+              child: Semantics(
+                button: true,
+                label:
+                    '${score.detail} ${score.number}${score.unit} ${score.note}',
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: () => open(score),
+                  borderRadius: curve,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox.square(
+                                  dimension: 24,
+                                  child: CustomPaint(
+                                    painter: _Arc(
+                                      score.fraction,
+                                      _unsettled(score) ? subtle : score.color,
+                                      null,
+                                      stroke: 3,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(score.label.toUpperCase(), style: micro),
+                              ],
+                            ),
+                            ?_tag(score),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget? _tag(Score score) {
+    final text = switch (score.note) {
+      _ when score.route == Destination.recovery && data.seeded => data.seedTag,
+      ParityCopy.inclMuscular => ParityCopy.inclMuscular,
+      'Open model' ||
+      'Fitted model' ||
+      'Personal estimate' => ParityCopy.estimateBadge,
+      _ => null,
+    };
+    return text == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: EstimateTag(text),
+          );
+  }
+}
+
+/// Marks a figure that is an estimate standing in for, or added to, a reading.
+class EstimateTag extends StatelessWidget {
+  const EstimateTag(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const ShapeDecoration(
+      color: Color(0xff1a2126),
+      shape: StadiumBorder(side: BorderSide(color: Color(0xff2b353c))),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      child: Text(
+        text,
+        style: micro.copyWith(fontSize: 10, letterSpacing: .3),
+      ),
+    ),
+  );
+}
+
+bool _unsettled(Score score) =>
+    score.note == 'Syncing' || score.note == 'Provisional';
+
+/// A green tick for a reading inside the person's usual range, an arrow for
+/// one outside it, and a plain dash when it cannot be assessed.
+class RangeBadge extends StatelessWidget {
+  const RangeBadge(this.direction, {super.key, this.size = 24});
+  final int? direction;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final (label, icon, color) = switch (direction) {
+      null => (ParityCopy.noReadingYet, Icons.remove, subtle),
+      0 => ('Within usual range', Icons.check, mint),
+      > 0 => ('Above usual', Icons.arrow_upward, amber),
+      _ => ('Below usual', Icons.arrow_downward, amber),
+    };
+    return Semantics(
+      label: label,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .2),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Icon(icon, color: color, size: size * .68),
+      ),
+    );
+  }
+}
+
+/// The five-column Health Monitor card of the Health landing.
+class HealthMonitorCard extends StatelessWidget {
+  const HealthMonitorCard(this.data, {super.key, this.onTap});
+  final DayReadings data;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final columns = data.monitor;
+    final pass = data.assessed == columns.length && data.withinRange == data.assessed;
+    return Panel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  ParityCopy.healthMonitorTitle,
+                  style: micro.copyWith(fontSize: 14, letterSpacing: 1.8),
+                ),
+              ),
+              const Icon(LucideIcons.chevronRight, color: subtle, size: 20),
+            ],
+          ),
+          const SizedBox(height: 20),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, c) in columns.indexed) ...[
+                  if (i > 0) const VerticalDivider(width: 1, color: Colors.white12),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Column(
+                        children: [
+                          Icon(c.icon, color: subtle, size: 23),
+                          const SizedBox(height: 10),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(c.label, style: micro),
+                          ),
+                          const SizedBox(height: 9),
+                          RangeBadge(c.direction),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: sheet.withValues(alpha: .55),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(11),
+              child: Row(
+                children: [
+                  if (pass) ...[
+                    const Icon(Icons.check_box, color: mint, size: 21),
+                    const SizedBox(width: 11),
+                  ],
+                  Expanded(
+                    child: Text(
+                      data.monitorSummary,
+                      style: body.copyWith(fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      tap: onTap,
+    );
+  }
+}
+
 class _Arc extends CustomPainter {
   final double? value;
   final Color color;
   final num? target;
-  const _Arc(this.value, this.color, this.target);
+  final double? stroke;
+  const _Arc(this.value, this.color, this.target, {this.stroke});
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero),
-        width = size.width * .065,
+        width = stroke ?? size.width * .065,
         r = (size.width - width) / 2;
     final paint = Paint()
       ..style = PaintingStyle.stroke
@@ -221,7 +447,10 @@ class _Arc extends CustomPainter {
 
   @override
   bool shouldRepaint(_Arc old) =>
-      value != old.value || color != old.color || target != old.target;
+      value != old.value ||
+      color != old.color ||
+      target != old.target ||
+      stroke != old.stroke;
 }
 
 class HealthMetrics extends StatelessWidget {
@@ -268,7 +497,8 @@ class Metrics extends StatelessWidget {
                         row.$2.toUpperCase(),
                         style: micro.copyWith(letterSpacing: .7),
                       ),
-                      if (i < comparisons.length && comparisons[i] != null)
+                      if (i < comparisons.length &&
+                          (comparisons[i]?.range.isNotEmpty ?? false))
                         Text(
                           'Usual  ${comparisons[i]!.range}',
                           style: body.copyWith(fontSize: 12, color: subtle),
@@ -321,12 +551,22 @@ class Breakdown extends StatelessWidget {
   final DayReadings data;
   final String date;
   final VoidCallback onMore;
+
+  /// Sits right under the dial, e.g. the seeded-Recovery pill.
+  final Widget? badge;
+
+  /// Sections under the contributors: the Sleep Coach, the behavior insights
+  /// or the Strain composition. On Sleep they replace the stage split and
+  /// schedule drawn here, which show the same night.
+  final Widget? details;
   const Breakdown({
     super.key,
     required this.score,
     required this.data,
     required this.date,
     required this.onMore,
+    this.badge,
+    this.details,
   });
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -372,17 +612,22 @@ class Breakdown extends StatelessWidget {
                 child: Dial(
                   score,
                   big: true,
-                  target: score.route == Destination.strain
+                  target:
+                      score.route == Destination.strain && !data.strainBlended
                       ? data.target
                       : null,
                 ),
               ),
             ),
+            if (badge != null) ...[
+              const SizedBox(height: 14),
+              Center(child: badge!),
+            ],
             const SizedBox(height: 26),
             Metrics(
               score.stats,
               comparisons: score.route == Destination.recovery
-                  ? data.comparisons
+                  ? data.comparisons.take(data.coreVitals.length).toList()
                   : const [],
               footer: switch (score.route) {
                 _ when data.exported(score.route) =>
@@ -423,7 +668,10 @@ class Breakdown extends StatelessWidget {
                 ),
               ),
             ),
-            if (score.route == Destination.sleep && data.stages != null)
+            if (details != null) ...[const SizedBox(height: 18), details!],
+            if (score.route == Destination.sleep &&
+                details == null &&
+                data.stages != null)
               TimeSplit('SLEEP STAGES', [
                 ('Awake', data.stages!.awake, subtle),
                 ('Light', data.stages!.light, ice),
@@ -441,8 +689,17 @@ class Breakdown extends StatelessWidget {
               ]),
             if (data.week.isNotEmpty) ...[
               const SizedBox(height: 18),
-              WeekChart(data.week, score),
-              if (score.route == Destination.sleep && data.nights.isNotEmpty)
+              WeekChart(
+                data.week,
+                score,
+                estimates: score.route == Destination.recovery
+                    ? data.weekSeeds
+                    : const {},
+                estimateTag: data.seedTag,
+              ),
+              if (score.route == Destination.sleep &&
+                  details == null &&
+                  data.nights.isNotEmpty)
                 NightSchedule(data.week, data.nights),
             ],
           ],
@@ -538,7 +795,18 @@ class _Pulse extends CustomPainter {
 class WeekChart extends StatefulWidget {
   final List<TrendDay> week;
   final Score score;
-  const WeekChart(this.week, this.score, {super.key});
+
+  /// Labelled estimates for days with no stored value. Drawn hollow, and only
+  /// where [week] itself has nothing.
+  final Map<String, double> estimates;
+  final String estimateTag;
+  const WeekChart(
+    this.week,
+    this.score, {
+    super.key,
+    this.estimates = const {},
+    this.estimateTag = ParityCopy.estimateBadge,
+  });
   @override
   State<WeekChart> createState() => _WeekChartState();
 }
@@ -550,13 +818,16 @@ class _WeekChartState extends State<WeekChart> {
     final week = widget.week;
     final sleep = widget.score.route == Destination.sleep;
     final recovery = widget.score.route == Destination.recovery;
-    final data = [
+    final stored = [
       for (final d in week)
         sleep
             ? d.sleep
             : recovery
             ? d.recovery
             : d.strain,
+    ];
+    final data = [
+      for (final (j, d) in week.indexed) stored[j] ?? widget.estimates[d.day],
     ];
     if (data.nonNulls.isEmpty) return const SizedBox.shrink();
     final high = sleep
@@ -594,9 +865,19 @@ class _WeekChartState extends State<WeekChart> {
                     : figure(value, 1),
                 style: title.copyWith(fontSize: 28),
               ),
-              Text(week[i].day, style: body.copyWith(color: subtle)),
+              const SizedBox(width: 12),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    week[i].day,
+                    style: body.copyWith(color: subtle),
+                  ),
+                ),
+              ),
             ],
           ),
+          if (value != null && stored[i] == null) EstimateTag(widget.estimateTag),
           const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -622,14 +903,20 @@ class _WeekChartState extends State<WeekChart> {
                                 2.0,
                                 80 * (data[j]! / high).clamp(0, 1),
                               ),
-                              decoration: BoxDecoration(
-                                color:
+                              decoration: () {
+                                final tint =
                                     (recovery
                                             ? recoveryTint(data[j])
                                             : widget.score.color)
-                                        .withValues(alpha: i == j ? 1 : .55),
-                                borderRadius: BorderRadius.circular(5),
-                              ),
+                                        .withValues(alpha: i == j ? 1 : .55);
+                                return BoxDecoration(
+                                  color: stored[j] == null ? null : tint,
+                                  border: stored[j] == null
+                                      ? Border.all(color: tint, width: 1.5)
+                                      : null,
+                                  borderRadius: BorderRadius.circular(5),
+                                );
+                              }(),
                             ),
                           const SizedBox(height: 8),
                           Text(

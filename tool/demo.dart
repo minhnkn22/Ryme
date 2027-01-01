@@ -9,8 +9,11 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:openstrap_edge/rhythm/dashboard.dart';
 import 'package:openstrap_edge/rhythm/day.dart';
+import 'package:openstrap_edge/rhythm/healthspan.dart';
+import 'package:openstrap_edge/rhythm/healthspan_view.dart';
 import 'package:openstrap_edge/rhythm/hubs.dart';
 import 'package:openstrap_edge/rhythm/stress.dart';
+import 'package:openstrap_edge/rhythm/stress_day.dart';
 import 'package:openstrap_edge/rhythm/face.dart';
 import 'package:openstrap_edge/ui2/sleep_ring_model.dart';
 
@@ -86,6 +89,70 @@ class _SampleState extends State<Sample> {
           ),
     ];
   }
+
+  StressDay curve(int index) {
+    final day = days[6 - index].day;
+    final start = localDayStartSec(day)!, end = localDayEndSec(day)!;
+    final raw = List<int?>.filled(stressSlotCount(start, end), null);
+    for (final p in readings(index)) {
+      final slot = (p.at - start) ~/ kStressSlotSec - 1;
+      if (slot >= 0 && slot < raw.length) raw[slot] = (p.score * 10).round();
+    }
+    return buildStressDay(
+      day: day,
+      start: start,
+      end: end,
+      throughTs: readings(index).last.at,
+      rawScores: raw,
+      motionFlags: List<bool?>.filled(raw.length, false),
+      isFinal: index > 0,
+    );
+  }
+
+  /// Fictional habits through the real model, so the preview cannot claim an
+  /// age or a pace the app would not.
+  late final Healthspan healthspan = () {
+    final through = dayLabelBefore(dayLabelOf(now), 1)!;
+    HealthspanInputs inputs(int days, Map<Pillar, double> values) => (
+      through: through,
+      pillars: {
+        for (final e in values.entries)
+          e.key: (
+            value: e.value,
+            nativeDates: {
+              for (int i = 0; i < days; i++) dayLabelBefore(through, i)!,
+            },
+            importedDates: const {},
+            reason: null,
+          ),
+      },
+    );
+    const usual = {
+      Pillar.sleepHours: 7.1,
+      Pillar.sleepConsistency: 74.0,
+      Pillar.zones13: 190.0,
+      Pillar.zones45: 24.0,
+      Pillar.strength: 62.0,
+      Pillar.steps: 9100.0,
+      Pillar.vo2max: 46.0,
+      Pillar.restingHr: 54.0,
+      Pillar.leanMass: 18.4,
+    };
+    final lately = {
+      ...usual,
+      Pillar.sleepHours: 7.3,
+      Pillar.steps: 10400.0,
+      Pillar.restingHr: 53.0,
+    };
+    return healthspanOf(
+      inputs(180, usual),
+      inputs(30, lately),
+      age: 38,
+      sex: 'm',
+      priorBaseline: inputs(180, usual),
+      priorRecent: inputs(30, usual),
+    );
+  }();
 
   LabReport _sampleAgreement() {
     final local = <String, BandDay>{};
@@ -194,7 +261,11 @@ class _SampleState extends State<Sample> {
       ToolPage.breath => Destination.stress,
       ToolPage.journal || ToolPage.insights => Destination.journal,
       ToolPage.device || ToolPage.compare => Destination.device,
-      _ => Destination.profile,
+      ToolPage.healthspan => Destination.healthspan,
+      ToolPage.healthDetails => Destination.health,
+      ToolPage.whoop ||
+      ToolPage.profile ||
+      ToolPage.data => Destination.profile,
     });
   }
 
@@ -238,7 +309,14 @@ class _SampleState extends State<Sample> {
         (range: '56–78', direction: [1, 0, 0, -1, 0, 1, 0][offset]),
         (range: '49–56', direction: offset == 6 ? 1 : 0),
         (range: '13.8–15.3', direction: 0),
+        (range: '96–99', direction: 0),
+        (range: '', direction: 0),
       ],
+      stressDay: curve(offset),
+      journalDays: {
+        for (final (i, d) in days.indexed)
+          if (i.isEven) d.day,
+      },
       strain: [14.2, 11.1, 15.7, 8.4, 13.1, 17.2, 10.5][offset],
       hrv: [81, 62, 70, 42, 61, 83, 78][offset],
       resting: 51 + offset,
@@ -317,6 +395,7 @@ class _SampleState extends State<Sample> {
             builder: (c, refresh) => StressView(
               date: index == 0 ? 'Today' : days[6 - index].day,
               points: readings(index),
+              day: curve(index),
               overnight: 32 + index * 4,
               previous: index < 6 ? () => refresh(() => index++) : null,
               next: index > 0 ? () => refresh(() => index--) : null,
@@ -338,6 +417,15 @@ class _SampleState extends State<Sample> {
               ),
             ),
           ),
+        ),
+      );
+      return;
+    }
+    if (dest == Destination.healthspan) {
+      Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => HealthspanDetailScreen(data: healthspan),
         ),
       );
       return;
@@ -487,6 +575,8 @@ class _SampleState extends State<Sample> {
                           ? null
                           : () => setState(() => offset++),
                       next: offset == 0 ? null : () => setState(() => offset--),
+                      alarm: (time: '6:30 am', status: 'ALARM ON', on: true),
+                      journalDay: (_) => open(Destination.journal),
                       avatar: GestureDetector(
                         onTap: () => open(Destination.profile),
                         child: const CircleAvatar(
@@ -503,18 +593,12 @@ class _SampleState extends State<Sample> {
                         ],
                       ),
                     ),
-                    ListView(
-                      padding: const EdgeInsets.all(16),
-                      children: [
-                        const Text('Health', style: title),
-                        const SizedBox(height: 20),
-                        HealthMetrics(d, label),
-                        const SizedBox(height: 14),
-                        Panel(
-                          PulsePlot(d.pulse, d.midnight),
-                          tap: () => open(Destination.timeline),
-                        ),
-                      ],
+                    HealthLanding(
+                      data: d,
+                      linked: true,
+                      healthspan: healthspan,
+                      stress: curve(offset),
+                      open: open,
                     ),
                     CirclePage(days, demo: true),
                     MorePage(tool),
