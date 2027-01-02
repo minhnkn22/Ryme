@@ -311,10 +311,14 @@ Future<Healthspan> readHealthspan({
     }
   }
 
-  // Imported data maps (from non-measured metric_series and ryme_whoop_ref),
-  // deduplicated with native priority.
+  // Imported data maps (from non-measured metric_series and ryme_whoop_ref).
+  // Combined pillars deduplicate with native priority; scale-separated
+  // WHOOP-only fallbacks (`whoopRhr`, `whoopZones`) keep all valid WHOOP rows
+  // so that while native days are below `minDays` the fallback runs on the
+  // complete consistent WHOOP scale without mixing native and imported scales.
   final importedTst = <String, double>{};
-  final importedRhrDates = <String>{};
+  final whoopRhr = <String, double>{};
+  final whoopZones = <String, ({double z13, double z45})>{};
   final importedStepDates = <String>{};
   final importedObservedDates = <String>{};
 
@@ -348,7 +352,7 @@ Future<Healthspan> readHealthspan({
       continue;
     }
     if (importedVersionDates.contains(d)) {
-      importedRhrDates.add(d);
+      whoopRhr[d] = v.toDouble();
       importedObservedDates.add(d);
     }
   }
@@ -359,8 +363,7 @@ Future<Healthspan> readHealthspan({
     if (d is! String ||
         raw is! String ||
         d.compareTo(unionFrom) < 0 ||
-        d.compareTo(effectiveThrough) > 0 ||
-        allowedNativeDates.contains(d)) {
+        d.compareTo(effectiveThrough) > 0) {
       continue;
     }
     Map<String, dynamic>? ref;
@@ -371,19 +374,31 @@ Future<Healthspan> readHealthspan({
       continue;
     }
     if (ref == null) continue;
+
+    final rhrVal = _finitePos(ref['rhr']);
+    if (rhrVal != null) {
+      whoopRhr[d] = rhrVal;
+    }
+    if (ref['workoutsZonesImported'] == true) {
+      final z13 = _finiteNonNeg(ref['zone13Min']);
+      final z45 = _finiteNonNeg(ref['zone45Min']);
+      if (z13 != null && z45 != null) {
+        whoopZones[d] = (z13: z13, z45: z45);
+      }
+    }
+
+    if (allowedNativeDates.contains(d)) continue;
+
     final asleep = _finitePos(ref['asleepMin']);
     if (asleep != null && !importedTst.containsKey(d)) {
       importedTst[d] = asleep;
-    }
-    if (_finitePos(ref['rhr']) != null) {
-      importedRhrDates.add(d);
     }
     final st = ref['steps'];
     if (st is num && st.isFinite && st >= 0) {
       importedStepDates.add(d);
     }
     if (asleep != null ||
-        _finitePos(ref['rhr']) != null ||
+        rhrVal != null ||
         _finitePos(ref['strain']) != null ||
         _finitePos(ref['recovery']) != null) {
       importedObservedDates.add(d);
@@ -441,7 +456,8 @@ Future<Healthspan> readHealthspan({
     nativeTst: nativeTst,
     importedTst: importedTst,
     nativeRhr: nativeRhr,
-    importedRhrDates: importedRhrDates,
+    whoopRhr: whoopRhr,
+    whoopZones: whoopZones,
     nativeSteps: nativeSteps,
     importedStepDates: importedStepDates,
     nativeWorn: nativeWorn,
@@ -576,38 +592,82 @@ Future<HealthspanInputs> _buildWindow(
     );
   }
 
-  // ── 3 & 4. HR Zones 1–3 and Zones 4–5 (native, worn ≥ 600 min, complete) ─
+  // ── 3 & 4. HR Zones 1–3 and Zones 4–5 (native worn ≥ 600 min; WHOOP workout-zone fallback if < minDays) ─
   {
-    final zoneDates = <String>{};
-    final z13Daily = <double>[];
-    final z45Daily = <double>[];
+    final nativeZoneDates = <String>{};
+    final nativeZ13Daily = <double>[];
+    final nativeZ45Daily = <double>[];
     for (final d in ctx.decodedDays.values) {
       if (!inWin(d.day)) continue;
       final worn = ctx.nativeWorn[d.day];
       if (worn == null || worn < kHealthspanMinWornMinutes) continue;
       final z = d.zones;
       if (z == null) continue;
-      zoneDates.add(d.day);
-      z13Daily.add(z[0] + z[1] + z[2]);
-      z45Daily.add(z[3] + z[4]);
+      nativeZoneDates.add(d.day);
+      nativeZ13Daily.add(z[0] + z[1] + z[2]);
+      nativeZ45Daily.add(z[3] + z[4]);
     }
-    final ok = zoneDates.length >= minDays;
-    final zoneReason = ok
-        ? null
-        : 'Need $minDays worn days with heart rate zones (have ${zoneDates.length})';
+    final whoopZoneDates = <String>{};
+    final whoopZ13Daily = <double>[];
+    final whoopZ45Daily = <double>[];
+    for (final e in ctx.whoopZones.entries) {
+      if (!inWin(e.key)) continue;
+      whoopZoneDates.add(e.key);
+      whoopZ13Daily.add(e.value.z13);
+      whoopZ45Daily.add(e.value.z45);
+    }
+
     // Weekly minutes = 7 * mean daily minutes (calendar-day average, DST-safe).
-    pillars[Pillar.zones13] = (
-      value: ok ? 7.0 * _mean(z13Daily) : null,
-      nativeDates: zoneDates,
-      importedDates: const {},
-      reason: zoneReason,
-    );
-    pillars[Pillar.zones45] = (
-      value: ok ? 7.0 * _mean(z45Daily) : null,
-      nativeDates: zoneDates,
-      importedDates: const {},
-      reason: zoneReason,
-    );
+    if (nativeZoneDates.length >= minDays) {
+      final importedOnly = whoopZoneDates.difference(nativeZoneDates);
+      pillars[Pillar.zones13] = (
+        value: 7.0 * _mean(nativeZ13Daily),
+        nativeDates: nativeZoneDates,
+        importedDates: importedOnly,
+        reason: null,
+      );
+      pillars[Pillar.zones45] = (
+        value: 7.0 * _mean(nativeZ45Daily),
+        nativeDates: nativeZoneDates,
+        importedDates: importedOnly,
+        reason: null,
+      );
+    } else if (whoopZoneDates.length >= minDays) {
+      // Scale-separated WHOOP workout-zone fallback on the exact identical date
+      // set for both zones13 and zones45.
+      pillars[Pillar.zones13] = (
+        value: 7.0 * _mean(whoopZ13Daily),
+        nativeDates: const {},
+        importedDates: whoopZoneDates,
+        reason: null,
+      );
+      pillars[Pillar.zones45] = (
+        value: 7.0 * _mean(whoopZ45Daily),
+        nativeDates: const {},
+        importedDates: whoopZoneDates,
+        reason: null,
+      );
+    } else {
+      final importedOnly = whoopZoneDates.difference(nativeZoneDates);
+      final zoneReason = whoopZoneDates.isEmpty
+          ? 'Need $minDays worn days with heart rate zones '
+                '(have ${nativeZoneDates.length})'
+          : 'Need $minDays days with heart rate zones '
+                '(have ${nativeZoneDates.length} native, '
+                '${whoopZoneDates.length} imported)';
+      pillars[Pillar.zones13] = (
+        value: null,
+        nativeDates: nativeZoneDates,
+        importedDates: importedOnly,
+        reason: zoneReason,
+      );
+      pillars[Pillar.zones45] = (
+        value: null,
+        nativeDates: nativeZoneDates,
+        importedDates: importedOnly,
+        reason: zoneReason,
+      );
+    }
   }
 
   // ── 5. Weekly strength time (native + imported sessions on observed days) ─
@@ -711,28 +771,52 @@ Future<HealthspanInputs> _buildWindow(
     );
   }
 
-  // ── 8. Resting heart rate (median native nightly RHR; imported separate) ─
+  // ── 8. Resting heart rate (native scale first; WHOOP-only fallback if < minDays) ─
   {
     final nativeDates = <String>{};
-    final vals = <double>[];
+    final nativeVals = <double>[];
     for (final e in ctx.nativeRhr.entries) {
       if (!inWin(e.key)) continue;
       nativeDates.add(e.key);
-      vals.add(e.value);
+      nativeVals.add(e.value);
     }
-    final importedDates = <String>{
-      for (final d in ctx.importedRhrDates)
-        if (inWin(d) && !nativeDates.contains(d)) d,
-    };
-    final ok = nativeDates.length >= minDays;
-    pillars[Pillar.restingHr] = (
-      value: ok ? _median(vals) : null,
-      nativeDates: nativeDates,
-      importedDates: importedDates,
-      reason: ok
-          ? null
-          : 'Need $minDays native nights (have ${nativeDates.length})',
-    );
+    final whoopDates = <String>{};
+    final whoopVals = <double>[];
+    for (final e in ctx.whoopRhr.entries) {
+      if (!inWin(e.key)) continue;
+      whoopDates.add(e.key);
+      whoopVals.add(e.value);
+    }
+    if (nativeDates.length >= minDays) {
+      final importedOnly = whoopDates.difference(nativeDates);
+      pillars[Pillar.restingHr] = (
+        value: _median(nativeVals),
+        nativeDates: nativeDates,
+        importedDates: importedOnly,
+        reason: null,
+      );
+    } else if (whoopDates.length >= minDays) {
+      // Scale-separated WHOOP-only median while native nights are below minDays.
+      pillars[Pillar.restingHr] = (
+        value: _median(whoopVals),
+        nativeDates: const {},
+        importedDates: whoopDates,
+        reason: null,
+      );
+    } else {
+      final importedOnly = whoopDates.difference(nativeDates);
+      final reason = whoopDates.isEmpty
+          ? 'Need $minDays nights (have ${nativeDates.length} native)'
+          : 'Need $minDays nights '
+                '(have ${nativeDates.length} native, '
+                '${whoopDates.length} imported)';
+      pillars[Pillar.restingHr] = (
+        value: null,
+        nativeDates: nativeDates,
+        importedDates: importedOnly,
+        reason: reason,
+      );
+    }
   }
 
   // ── 9. Lean body mass (optional manual dated entry + profile height) ─────
@@ -790,7 +874,8 @@ class _ReaderContext {
   final Map<String, double> nativeTst;
   final Map<String, double> importedTst;
   final Map<String, double> nativeRhr;
-  final Set<String> importedRhrDates;
+  final Map<String, double> whoopRhr;
+  final Map<String, ({double z13, double z45})> whoopZones;
   final Map<String, double> nativeSteps;
   final Set<String> importedStepDates;
   final Map<String, double> nativeWorn;
@@ -805,7 +890,8 @@ class _ReaderContext {
     required this.nativeTst,
     required this.importedTst,
     required this.nativeRhr,
-    required this.importedRhrDates,
+    required this.whoopRhr,
+    required this.whoopZones,
     required this.nativeSteps,
     required this.importedStepDates,
     required this.nativeWorn,
@@ -971,7 +1057,9 @@ Future<String> _readStoreFingerprint() async {
         "WHERE key IN ('tst_min','rhr','steps','worn_min')",
       );
       final wr = await db.rawQuery(
-        'SELECT COUNT(*) c, MAX(updated_at) t FROM ryme_whoop_ref',
+        'SELECT COUNT(*) c, MAX(updated_at) t, '
+        'SUM(updated_at) s, SUM(LENGTH(json)) l '
+        'FROM ryme_whoop_ref',
       );
       final ss = await db.rawQuery(
         'SELECT COUNT(*) c, MAX(end_ts) t, COUNT(vo2max_estimate) v '
@@ -980,7 +1068,7 @@ Future<String> _readStoreFingerprint() async {
       return '$id|'
           '${dr.first['c']}:${dr.first['t']}:${dr.first['a']}|'
           '${ms.first['c']}|'
-          '${wr.first['c']}:${wr.first['t']}|'
+          '${wr.first['c']}:${wr.first['t']}:${wr.first['s']}:${wr.first['l']}|'
           '${ss.first['c']}:${ss.first['t']}:${ss.first['v']}';
     });
   } catch (_) {

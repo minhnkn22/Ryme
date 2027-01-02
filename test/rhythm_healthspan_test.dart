@@ -435,6 +435,30 @@ void main() {
       expect(_resultOf(hsMis.baseline, Pillar.zones45).scored, isFalse);
       expect(_resultOf(hsMis.baseline, Pillar.zones13).years, isNull);
       expect(_resultOf(hsMis.baseline, Pillar.zones45).years, isNull);
+
+      // Mismatched imported dates in imported fallback mode → NEITHER scores.
+      final importedMis = (
+        through: '2026-06-30',
+        pillars: {
+          Pillar.zones13: (
+            value: 150.0,
+            nativeDates: const <String>{},
+            importedDates: _dayRange('2026-06-30', 25),
+            reason: null,
+          ),
+          Pillar.zones45: (
+            value: 30.0,
+            nativeDates: const <String>{},
+            importedDates: _dayRange('2026-06-30', 24),
+            reason: null,
+          ),
+        },
+      );
+      final hsImpMis = healthspanOf(importedMis, importedMis, age: 40, sex: 'm');
+      expect(_resultOf(hsImpMis.baseline, Pillar.zones13).scored, isFalse);
+      expect(_resultOf(hsImpMis.baseline, Pillar.zones45).scored, isFalse);
+      expect(_resultOf(hsImpMis.baseline, Pillar.zones13).years, isNull);
+      expect(_resultOf(hsImpMis.baseline, Pillar.zones45).years, isNull);
     });
 
     test('VO2max pillar equals capped kappa*(fitnessAge - age) and flags floor/cap clamp', () {
@@ -502,7 +526,7 @@ void main() {
       expect(hs.physiologicalAge, 47.0);
     });
 
-    test('gating: missing age, <6 pillars, or missing group abstains honestly', () {
+    test('gating: missing age, <5 pillars, or missing group abstains honestly', () {
       final full = _inputs(
         '2026-06-30',
         sleepHours: 7.0,
@@ -523,7 +547,22 @@ void main() {
         expect(hs.ageReason, isNotNull);
       }
 
-      // Only 5 verified pillars (missing vo2max and steps)
+      // Only 4 verified pillars -> abstains on BOTH Ryme Age and Pace of Aging
+      final fourPillars = _inputs(
+        '2026-06-30',
+        sleepHours: 7.0,
+        zones13: 150.0,
+        zones45: 30.0,
+        restingHr: 58.0,
+      );
+      final hs4 = healthspanOf(fourPillars, fourPillars, age: 40, sex: 'm');
+      expect(hs4.scoredPillars, 4);
+      expect(hs4.physiologicalAge, isNull);
+      expect(hs4.ageReason, 'Need at least 5 scored pillars (have 4)');
+      expect(hs4.pace, isNull);
+
+      // 5 verified pillars covering all 3 groups (Sleep, Strain, Fitness) ->
+      // scores BOTH Physiological Age and Pace of Aging!
       final fivePillars = _inputs(
         '2026-06-30',
         sleepHours: 7.0,
@@ -534,9 +573,8 @@ void main() {
       );
       final hs5 = healthspanOf(fivePillars, fivePillars, age: 40, sex: 'm');
       expect(hs5.scoredPillars, 5);
-      expect(hs5.physiologicalAge, isNull);
-      expect(hs5.ageReason, contains('6'));
-      // Note: 5 matched pillars IS enough for Pace!
+      expect(hs5.physiologicalAge, isNotNull);
+      expect(hs5.ageReason, isNull);
       expect(hs5.pace, 1.0);
 
       // 6 verified pillars but missing Sleep group (zones13, zones45, strength,
@@ -555,7 +593,8 @@ void main() {
       expect(hsNoSleep.physiologicalAge, isNull);
       expect(hsNoSleep.ageReason, contains('Sleep'));
 
-      // Missing Fitness group (sleepHours + 4 strain = 5 anyway, even if leanMass entered)
+      // 5 verified pillars but missing Fitness group (sleepHours + 4 strain = 5,
+      // even if optional leanMass is entered) -> MUST still abstain!
       final noFitness = _inputs(
         '2026-06-30',
         sleepHours: 7.0,
@@ -566,7 +605,9 @@ void main() {
         leanMass: 20.0,
       );
       final hsNoFit = healthspanOf(noFitness, noFitness, age: 40, sex: 'm');
+      expect(hsNoFit.scoredPillars, 5);
       expect(hsNoFit.physiologicalAge, isNull);
+      expect(hsNoFit.ageReason, contains('Fitness'));
     });
 
     test('pace uses matched intersection, hits -1/1/3, flags clipping, and guards prior week', () {
@@ -1068,6 +1109,324 @@ void main() {
       );
       expect(identical(first, third), isFalse);
       expect(third.physiologicalAge, first.physiologicalAge);
+    });
+
+    test('pure WHOOP ZIP import unlocks 5 verified pillars, Ryme Age, Pace, and prior Pace', () async {
+      const through = '2026-06-30';
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      // 35 days of WHOOP ZIP data (0 native days):
+      // - asleepMin: 420m (7.0h)
+      // - rhr: 54 bpm
+      // - workoutsZonesImported: true, alternating workout & rest days
+      //   even days: z13=30, z45=10; odd days: z13=0, z45=0
+      // - strength session: 20 min every 3rd day
+      final refRows = <Map<String, Object?>>[];
+      var sumZ13 = 0.0;
+      var sumZ45 = 0.0;
+      for (var i = 0; i < 35; i++) {
+        final day = dayLabelBefore(through, i)!;
+        final z13 = i.isEven ? 30.0 : 0.0;
+        final z45 = i.isEven ? 10.0 : 0.0;
+        sumZ13 += z13;
+        sumZ45 += z45;
+        refRows.add({
+          'date': day,
+          'json': jsonEncode({
+            'asleepMin': 420.0,
+            'rhr': 54.0,
+            'workoutsZonesImported': true,
+            'zone13Min': z13,
+            'zone45Min': z45,
+          }),
+          'channel': 'zip',
+          'updated_at': 2000,
+        });
+        if (i % 3 == 0) {
+          final s = localDayStartSec(day)! + 17 * 3600;
+          await _insertStrengthSession(
+            id: 'whoop_str_$i',
+            startTs: s,
+            endTs: s + 1200,
+            source: 'whoop_export',
+          );
+        }
+      }
+      await LocalDb.putRymeWhoopRef(refRows, guard: guard);
+
+      final hs = await readHealthspan(profile: profile, through: through);
+      expect(hs.nativeDays, 0);
+      expect(hs.importedDays, 35);
+      expect(hs.scoredPillars, 5);
+      expect(hs.physiologicalAge, isNotNull);
+      expect(hs.offsetYears, isNotNull);
+      expect(hs.ageReason, isNull);
+      expect(hs.pace, isNotNull);
+      expect(hs.previousPace, isNotNull);
+
+      final rhr = _resultOf(hs.baseline, Pillar.restingHr);
+      expect(rhr.scored, isTrue);
+      expect(rhr.value, closeTo(54.0, 1e-6));
+      expect(rhr.validDays, 35);
+      expect(rhr.importedDays, 35);
+
+      final z13 = _resultOf(hs.baseline, Pillar.zones13);
+      final z45 = _resultOf(hs.baseline, Pillar.zones45);
+      expect(z13.scored, isTrue);
+      expect(z45.scored, isTrue);
+      expect(z13.value, closeTo(7.0 * sumZ13 / 35.0, 1e-6));
+      expect(z45.value, closeTo(7.0 * sumZ45 / 35.0, 1e-6));
+      expect(z13.validDays, 35);
+      expect(z13.importedDays, 35);
+      expect(z45.validDays, 35);
+      expect(z45.importedDays, 35);
+
+      expect(_resultOf(hs.baseline, Pillar.sleepHours).scored, isTrue);
+      expect(_resultOf(hs.baseline, Pillar.strength).scored, isTrue);
+
+      // Display-only and native-only pillars stay honestly unscored.
+      expect(_resultOf(hs.baseline, Pillar.sleepConsistency).verified, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.sleepConsistency).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.leanMass).verified, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.leanMass).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.steps).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.vo2max).scored, isFalse);
+    });
+
+    test('cycles-only WHOOP export without workoutsZonesImported abstains on HR zones', () async {
+      const through = '2026-06-30';
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      final refRows = <Map<String, Object?>>[
+        for (var i = 0; i < 30; i++)
+          {
+            'date': dayLabelBefore(through, i)!,
+            'json': jsonEncode({
+              'asleepMin': 420.0,
+              'rhr': 56.0,
+              // Even if numeric fields were somehow present, flag is absent/false!
+              if (i.isEven) 'workoutsZonesImported': false,
+              'zone13Min': 25.0,
+              'zone45Min': 10.0,
+            }),
+            'channel': 'zip',
+            'updated_at': 2000,
+          },
+      ];
+      await LocalDb.putRymeWhoopRef(refRows, guard: guard);
+
+      final hs = await readHealthspan(profile: profile, through: through);
+      // Only sleepHours, strength, and restingHr score (3 < 5 -> Age abstains).
+      expect(_resultOf(hs.baseline, Pillar.sleepHours).scored, isTrue);
+      expect(_resultOf(hs.baseline, Pillar.strength).scored, isTrue);
+      expect(_resultOf(hs.baseline, Pillar.restingHr).scored, isTrue);
+      expect(_resultOf(hs.baseline, Pillar.zones13).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.zones45).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.zones13).value, isNull);
+      expect(_resultOf(hs.baseline, Pillar.zones45).value, isNull);
+      expect(hs.scoredPillars, 3);
+      expect(hs.physiologicalAge, isNull);
+      expect(hs.ageReason, 'Need at least 5 scored pillars (have 3)');
+    });
+
+    test('incomplete or negative imported zone rows are excluded without breaking joint invariant', () async {
+      const through = '2026-06-30';
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      final refRows = <Map<String, Object?>>[
+        // 20 valid rows + 5 malformed rows -> only 20 valid (< 21 -> abstains)
+        for (var i = 0; i < 20; i++)
+          {
+            'date': dayLabelBefore(through, i)!,
+            'json': jsonEncode({
+              'asleepMin': 420.0,
+              'rhr': 56.0,
+              'workoutsZonesImported': true,
+              'zone13Min': 20.0,
+              'zone45Min': 5.0,
+            }),
+            'channel': 'zip',
+            'updated_at': 2000,
+          },
+        // Missing zone45Min
+        {
+          'date': dayLabelBefore(through, 20)!,
+          'json': jsonEncode({
+            'asleepMin': 420.0,
+            'rhr': 56.0,
+            'workoutsZonesImported': true,
+            'zone13Min': 20.0,
+          }),
+          'channel': 'zip',
+          'updated_at': 2000,
+        },
+        // Negative zone13Min
+        {
+          'date': dayLabelBefore(through, 21)!,
+          'json': jsonEncode({
+            'asleepMin': 420.0,
+            'rhr': 56.0,
+            'workoutsZonesImported': true,
+            'zone13Min': -5.0,
+            'zone45Min': 5.0,
+          }),
+          'channel': 'zip',
+          'updated_at': 2000,
+        },
+      ];
+      await LocalDb.putRymeWhoopRef(refRows, guard: guard);
+
+      final hs = await readHealthspan(profile: profile, through: through);
+      expect(_resultOf(hs.baseline, Pillar.zones13).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.zones45).scored, isFalse);
+      expect(_resultOf(hs.baseline, Pillar.zones13).reason, contains('20 imported'));
+    });
+
+    test('native takeover at 21 native days replaces WHOOP RHR and HR zones without scale mixing', () async {
+      const through = '2026-06-30';
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      // Seed 35 WHOOP days (distinct scale: RHR 72 bpm, z13=10/d->70/wk, z45=2/d->14/wk).
+      final refRows = <Map<String, Object?>>[
+        for (var i = 0; i < 35; i++)
+          {
+            'date': dayLabelBefore(through, i)!,
+            'json': jsonEncode({
+              'asleepMin': 420.0,
+              'rhr': 72.0,
+              'workoutsZonesImported': true,
+              'zone13Min': 10.0,
+              'zone45Min': 2.0,
+            }),
+            'channel': 'zip',
+            'updated_at': 2000,
+          },
+      ];
+      await LocalDb.putRymeWhoopRef(refRows, guard: guard);
+
+      // Seed 20 native days (distinct scale: RHR 50 bpm, z13=30/d->210/wk, z45=8/d->56/wk).
+      for (var i = 0; i < 20; i++) {
+        await _seedNativeDay(
+          dayLabelBefore(through, i)!,
+          rhr: 50.0,
+          zones: const [10, 10, 10, 4, 4],
+        );
+      }
+
+      final hs20 = await readHealthspan(profile: profile, through: through);
+      // Baseline (< 21 native) stays strictly on WHOOP scale (zero native mixed in!).
+      expect(hs20.nativeDays, 20);
+      expect(hs20.importedDays, 15); // 35 - 20 overlapping native days
+      final rhr20 = _resultOf(hs20.baseline, Pillar.restingHr);
+      expect(rhr20.scored, isTrue);
+      expect(rhr20.value, closeTo(72.0, 1e-6));
+      expect(rhr20.validDays, 35);
+      expect(rhr20.importedDays, 35);
+      final z13_20 = _resultOf(hs20.baseline, Pillar.zones13);
+      final z45_20 = _resultOf(hs20.baseline, Pillar.zones45);
+      expect(z13_20.value, closeTo(70.0, 1e-6));
+      expect(z45_20.value, closeTo(14.0, 1e-6));
+      expect(z13_20.validDays, 35);
+      // 30-day recent already has 20 native days (>= 10), so recent is native while
+      // baseline is WHOOP -> Pace MUST abstain rather than diff incompatible scales!
+      expect(_resultOf(hs20.recent, Pillar.restingHr).value, closeTo(50.0, 1e-6));
+      expect(hs20.pace, isNull);
+
+      // Add the 21st native day -> pure native takeover!
+      await _seedNativeDay(
+        dayLabelBefore(through, 20)!,
+        rhr: 50.0,
+        zones: const [10, 10, 10, 4, 4],
+      );
+
+      final hs21 = await readHealthspan(profile: profile, through: through);
+      final rhr21 = _resultOf(hs21.baseline, Pillar.restingHr);
+      expect(rhr21.scored, isTrue);
+      expect(rhr21.value, closeTo(50.0, 1e-6));
+      expect(rhr21.validDays, 21);
+      expect(rhr21.importedDays, 14); // 35 - 21 native days
+      final z13_21 = _resultOf(hs21.baseline, Pillar.zones13);
+      final z45_21 = _resultOf(hs21.baseline, Pillar.zones45);
+      expect(z13_21.value, closeTo(210.0, 1e-6));
+      expect(z45_21.value, closeTo(56.0, 1e-6));
+      expect(z13_21.validDays, 21);
+      expect(z13_21.importedDays, 14);
+      // Both baseline and recent are now on the pure native scale -> Pace resumes!
+      expect(hs21.pace, 1.0);
+    });
+
+    test('cache invalidates immediately after WHOOP ZIP import and sparse zone merge', () async {
+      const through = '2026-06-30';
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+
+      // 1. Cold empty DB read (cached).
+      final hsEmpty = await readHealthspan(
+        profile: profile,
+        through: through,
+        deriveRevision: 1,
+      );
+      expect(hsEmpty.scoredPillars, 0);
+      expect(hsEmpty.physiologicalAge, isNull);
+
+      // 2. Import cycles-only WHOOP rows (same deriveRevision -> fingerprint must invalidate!).
+      await LocalDb.putRymeWhoopRef(
+        [
+          for (var i = 0; i < 25; i++)
+            {
+              'date': dayLabelBefore(through, i)!,
+              'json': jsonEncode({'asleepMin': 420.0, 'rhr': 58.0}),
+              'channel': 'zip',
+              'updated_at': 5000,
+            },
+        ],
+        guard: guard,
+      );
+      final hsCycles = await readHealthspan(
+        profile: profile,
+        through: through,
+        deriveRevision: 1,
+      );
+      expect(hsCycles.scoredPillars, 3);
+      expect(_resultOf(hsCycles.baseline, Pillar.restingHr).scored, isTrue);
+      expect(_resultOf(hsCycles.baseline, Pillar.zones13).scored, isFalse);
+
+      // 3. Sparse-merge workout HR zones into those SAME rows with IDENTICAL updated_at!
+      await LocalDb.putRymeWhoopRef(
+        [
+          for (var i = 0; i < 25; i++)
+            {
+              'date': dayLabelBefore(through, i)!,
+              'json': jsonEncode({
+                'workoutsZonesImported': true,
+                'zone13Min': 22.0,
+                'zone45Min': 6.0,
+              }),
+              'channel': 'zip',
+              'updated_at': 5000,
+            },
+        ],
+        guard: guard,
+      );
+      final hsWithZones = await readHealthspan(
+        profile: profile,
+        through: through,
+        deriveRevision: 1,
+      );
+      expect(hsWithZones.scoredPillars, 5);
+      expect(hsWithZones.physiologicalAge, isNotNull);
+      expect(_resultOf(hsWithZones.baseline, Pillar.zones13).scored, isTrue);
+      expect(_resultOf(hsWithZones.baseline, Pillar.zones45).scored, isTrue);
     });
   });
 
