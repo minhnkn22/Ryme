@@ -668,6 +668,23 @@ void main() {
       expect(find.text(measuredOnlyNote), findsOneWidget);
     });
 
+    testWidgets('WHOOP list, evidence sheet and preview disclose the source', (tester) async {
+      final state = JournalImpactLoaded(_loaded().cards, imported: true);
+      await _pump(tester, JournalImpactView(state: state));
+      expect(find.text(measuredOnlyNote), findsNothing);
+      expect(find.text(fromWhoopHistory), findsOneWidget);
+      await tester.tap(_key('impact-card-0'));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: _key('impact-evidence-sheet'),
+          matching: find.text(fromWhoopHistory)), findsOneWidget);
+      expect(find.text(measuredOnlyNote), findsNothing);
+      Navigator.of(tester.element(_key('impact-evidence-sheet'))).pop();
+      await tester.pumpAndSettle();
+      await _pump(tester, BehaviorInsightsCard(state: state));
+      expect(find.descendant(of: _key('behavior-insights-card'),
+          matching: find.text(fromWhoopHistory)), findsOneWidget);
+    });
+
     testWidgets('evidence sheet says when no q-value is reported', (
       tester,
     ) async {

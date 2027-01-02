@@ -610,6 +610,28 @@ void main() {
       expect(hsNoFit.ageReason, contains('Fitness'));
     });
 
+    test('RHR scale switches suppress Pace even with five other matched pillars', () {
+      HealthspanInputs window(String day, {required bool imported}) {
+        final input = _inputs(day, sleepHours: 7, zones13: 150, zones45: 30,
+            strength: 40, steps: 8500, restingHr: 58);
+        if (imported) {
+          input.pillars[Pillar.restingHr] = (
+            value: 60, nativeDates: const <String>{},
+            importedDates: _dayRange(day, 30), reason: null,
+          );
+        }
+        return input;
+      }
+      final band = window('2026-06-30', imported: false);
+      final whoop = window('2026-06-30', imported: true);
+      final prior = window('2026-06-23', imported: true);
+      expect(healthspanOf(band, whoop, age: 40, sex: 'm').pace, isNull);
+      final current = healthspanOf(band, band, age: 40, sex: 'm',
+          priorBaseline: prior, priorRecent: prior);
+      expect(current.pace, 1);
+      expect(current.previousPace, isNull);
+    });
+
     test('pace uses matched intersection, hits -1/1/3, flags clipping, and guards prior week', () {
       // Center: identical 30d and 180d -> 1.0x, not clamped.
       // Extra baseline-only VO2max must NOT distort Pace!
@@ -1427,6 +1449,34 @@ void main() {
       expect(hsWithZones.physiologicalAge, isNotNull);
       expect(_resultOf(hsWithZones.baseline, Pillar.zones13).scored, isTrue);
       expect(_resultOf(hsWithZones.baseline, Pillar.zones45).scored, isTrue);
+      // Replacing a reference can keep both the stamp and JSON length.
+      await LocalDb.putRymeWhoopRef([
+        for (var i = 0; i < 25; i++)
+          {
+            'date': dayLabelBefore(through, i)!,
+            'json': jsonEncode({'rhr': 62.0}),
+            'channel': 'zip',
+            'updated_at': 5000,
+          },
+      ], guard: guard);
+      final corrected = await readHealthspan(
+        profile: profile, through: through, deriveRevision: 1,
+      );
+      expect(_resultOf(corrected.baseline, Pillar.restingHr).value, 62);
+    });
+
+    test('unrelated imported resting HR cannot supply the WHOOP fallback', () async {
+      const through = '2026-06-30';
+      for (var i = 0; i < 25; i++) {
+        final day = dayLabelBefore(through, i)!;
+        await LocalDb.putDayResult(
+          dayId: day, algoVersion: kAlgoVersion, source: 'other_export',
+          payloadJson: jsonEncode({'date': day, 'source': 'other_export'}),
+          windowJson: '{}', rhr: 57, series: const {'rhr': 57},
+        );
+      }
+      final result = await readHealthspan(profile: profile, through: through);
+      expect(_resultOf(result.baseline, Pillar.restingHr).scored, isFalse);
     });
   });
 

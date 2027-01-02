@@ -218,6 +218,7 @@ Future<Healthspan> readHealthspan({
 
   // Native candidate dates and their version stamps.
   final nativeStamps = <String, int>{};
+  final whoopVersionDates = <String>{};
   final importedVersionDates = <String>{...importedDates};
   for (final v in meta.versions) {
     final d = v['date'];
@@ -227,6 +228,7 @@ Future<Healthspan> readHealthspan({
       continue;
     }
     final src = v['source'] as String?;
+    if (src == 'whoop_export') whoopVersionDates.add(d);
     if (src != 'band') {
       if (src != null && src.isNotEmpty) importedVersionDates.add(d);
       continue;
@@ -352,7 +354,7 @@ Future<Healthspan> readHealthspan({
       continue;
     }
     if (importedVersionDates.contains(d)) {
-      whoopRhr[d] = v.toDouble();
+      if (whoopVersionDates.contains(d)) whoopRhr[d] = v.toDouble();
       importedObservedDates.add(d);
     }
   }
@@ -1058,7 +1060,7 @@ Future<String> _readStoreFingerprint() async {
       );
       final wr = await db.rawQuery(
         'SELECT COUNT(*) c, MAX(updated_at) t, '
-        'SUM(updated_at) s, SUM(LENGTH(json)) l '
+        'SUM(updated_at) s, SUM(LENGTH(json)) l, MAX(rowid) revision '
         'FROM ryme_whoop_ref',
       );
       final ss = await db.rawQuery(
@@ -1068,7 +1070,7 @@ Future<String> _readStoreFingerprint() async {
       return '$id|'
           '${dr.first['c']}:${dr.first['t']}:${dr.first['a']}|'
           '${ms.first['c']}|'
-          '${wr.first['c']}:${wr.first['t']}:${wr.first['s']}:${wr.first['l']}|'
+          '${wr.first['c']}:${wr.first['t']}:${wr.first['s']}:${wr.first['l']}:${wr.first['revision']}|'
           '${ss.first['c']}:${ss.first['t']}:${ss.first['v']}';
     });
   } catch (_) {
@@ -1152,6 +1154,7 @@ Healthspan _emptyHealthspan(Profile profile, {required String reason}) => (
         scored: false,
         verified: kHealthspanAnchors[p]!.verified,
         clamped: false,
+        importedScale: false,
         validDays: 0,
         importedDays: 0,
         reason: reason,
@@ -1167,6 +1170,7 @@ Healthspan _emptyHealthspan(Profile profile, {required String reason}) => (
         scored: false,
         verified: kHealthspanAnchors[p]!.verified,
         clamped: false,
+        importedScale: false,
         validDays: 0,
         importedDays: 0,
         reason: reason,

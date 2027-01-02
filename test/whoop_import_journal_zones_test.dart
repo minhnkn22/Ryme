@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_analytics/onehz.dart' as ana;
 import 'package:openstrap_edge/compute/derivation_engine.dart';
 import 'package:openstrap_edge/data/db.dart';
+import 'package:openstrap_edge/data/day_label.dart';
+import 'package:openstrap_edge/rhythm/journal_impact.dart';
 import 'package:openstrap_edge/import/journal_csv_import.dart'
     show kMaxTagChars, kMaxTagsPerDay;
 import 'package:openstrap_edge/import/whoop_import.dart';
@@ -421,6 +423,66 @@ void main() {
       }
     });
 
+    test('mixed-lag journals keep false controls, notes, and gaps distinct', () async {
+      const today = '2026-03-30';
+      final lines = [_journalHeader];
+      final refs = <Map<String, Object?>>[];
+      for (var i = 0; i < 48; i++) {
+        final morning = dayLabelBefore(today, i)!;
+        final evening = dayLabelBefore(today, i + 1)!;
+        final yes = i % 4 == 0;
+        if (i.isEven) {
+          final cycle = '$evening 23:00:00,$morning 23:00:00,UTC-05:00';
+          lines.add('$cycle,Consumed caffeine?,$yes,evening');
+          lines.add('$cycle,Sauna?,false,second');
+          lines.add('$cycle,Felt stressed?,$yes,morning');
+        }
+        refs.add({
+          'date': morning,
+          'json': jsonEncode({'recovery': yes ? 30 : 85}),
+          'channel': 'zip',
+        });
+      }
+      lines.add('2026-01-01 23:00:00,,UTC,Consumed caffeine?,,');
+      final csv = File(p.join(tmp.path, 'mixed.csv'))
+        ..writeAsStringSync(lines.join('\n'));
+      final result = await WhoopImporter.importFiles([csv.path]);
+      expect(result.journalDays, 48);
+      await WhoopImporter.importFiles([csv.path]);
+      final rows = await _journalByDate();
+      expect(rows['2026-03-27']!['note'], 'evening\nsecond');
+      expect(rows['2026-03-28']!['note'], 'morning');
+      await LocalDb.putRymeWhoopRef(refs, guard: (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      ));
+      final state = await loadJournalImpact(() async => {}, today: today);
+      final cards = (state as JournalImpactLoaded).cards;
+      expect(cards.map((c) => c.behaviour), unorderedEquals(['Caffeine', 'Stress']));
+      for (final card in cards) {
+        expect(card.lines.single.evidence, contains('12 days with vs 12 without'));
+      }
+    });
+
+    test('same-version journal repair preserves manual rows and rejects stale identity', () async {
+      final db = await LocalDb.instance;
+      await db.execute('ALTER TABLE journal DROP COLUMN whoop_lags');
+      await LocalDb.putJournal('2026-03-05', '["walk"]', 'manual');
+      for (var i = 0; i < 2; i++) {
+        await LocalDb.close();
+        await LocalDb.instance;
+        final manual = (await LocalDb.journalRows()).single;
+        expect(manual.containsKey('whoop_lags'), isTrue);
+        expect(manual['whoop_lags'], isNull);
+        expect(manual['note'], 'manual');
+      }
+      await expectLater(LocalDb.mergeWhoopJournal('2026-03-05',
+        guard: (generation: ResetGate.generation, identity: 'old-store'),
+        lags: {1}, merge: (_) => (tagsJson: '[]', note: ''),
+      ), throwsStateError);
+      expect((await LocalDb.journalRows()).single['note'], 'manual');
+    });
+
     test('aborts journal import cleanly when ResetGate changed or active',
         () async {
       final csv = File(p.join(tmp.path, 'journal_entries.csv'))
@@ -513,7 +575,7 @@ void main() {
       expect(ref07After['workoutsZonesImported'], isTrue);
     });
 
-    test('skips negative/NaN/>100 zone percentages and invalid durations cleanly',
+    test('invalid zone cells or durations leave the cycle unscored',
         () async {
       final zip = _writeZip(tmp, 'whoop_bad_zones.zip', {
         'physiological_cycles.csv': '$_cyclesHeader\n'
@@ -521,7 +583,7 @@ void main() {
             '2026-03-05 23:00:00,2026-03-06 07:00:00\n',
         'workouts.csv': '$_workoutsWithZonesHeader\n'
             // Valid duration, mixed valid + invalid zone cells:
-            // Z1=20, Z2=-5 (skip), Z3=30, Z4=NaN (skip), Z5=10 -> z13=50*50%=25, z45=50*10%=5
+            // Skipping invalid cells would invent a partial total.
             '2026-03-05 23:00:00,2026-03-06 23:00:00,UTC,'
             '2026-03-06 09:00:00,2026-03-06 09:50:00,50,Running,10.0,300,165,140,'
             '20,-5,30,NaN,10,false\n'
@@ -537,9 +599,24 @@ void main() {
 
       await WhoopImporter.importFiles([zip.path]);
       final ref = (await _whoopRefFor('2026-03-06'))!;
-      expect(ref['zone13Min'], closeTo(25.0, 1e-6));
-      expect(ref['zone45Min'], closeTo(5.0, 1e-6));
-      expect(ref['workoutsZonesImported'], isTrue);
+      expect(ref, isNot(contains('zone13Min')));
+      expect(ref, isNot(contains('zone45Min')));
+      expect(ref, isNot(contains('workoutsZonesImported')));
+    });
+
+    test('empty zone file covers its own archive only', () async {
+      final covered = _writeZip(tmp, 'covered.zip', {
+        'workouts.csv': '$_workoutsWithZonesHeader\n',
+        'cycles.csv': '$_cyclesHeader\n'
+            '2026-03-05 23:00:00,2026-03-06 23:00:00,UTC,70,50,60,11.0,,\n',
+      });
+      final uncovered = _writeZip(tmp, 'uncovered.zip', {
+        'cycles.csv': '$_cyclesHeader\n'
+            '2026-03-06 23:00:00,2026-03-07 23:00:00,UTC,70,50,60,11.0,,\n',
+      });
+      await WhoopImporter.importFiles([covered.path, uncovered.path]);
+      expect((await _whoopRefFor('2026-03-06'))!['zone13Min'], 0);
+      expect(await _whoopRefFor('2026-03-07'), isNot(contains('zone13Min')));
     });
 
     test('preserves prior zone fields when later batch omits workouts.csv or HR Zone columns',
@@ -664,6 +741,60 @@ void main() {
       expect(ref['zone13Min'], closeTo(30.0, 1e-6));
       expect(ref['zone45Min'], closeTo(30.0, 1e-6));
       expect(ref['workoutsZonesImported'], isTrue);
+    });
+
+    test('API pairs after-midnight activity to its cycle and skips unknown coverage', () {
+      final batch = WhoopImporter.mapApiRecords(
+        cycles: [
+          for (final i in [1, 2])
+            {
+              'id': i, 'start': '2026-03-0${i + 4}T22:00:00Z',
+              'end': '2026-03-0${i + 5}T23:00:00Z',
+              'timezone_offset': '+01:00', 'score_state': 'SCORED',
+              'score': {'strain': 8},
+            },
+        ],
+        recoveries: const [], sleeps: const [],
+        workouts: [
+          {
+            'start': '2026-03-06T22:15:00Z', 'timezone_offset': '+02:00',
+            'score_state': 'SCORED', 'cycle_id': 1,
+            'score': {'zone_duration': {
+              'zone_one_milli': 60000, 'zone_two_milli': 0,
+              'zone_three_milli': 0, 'zone_four_milli': 0, 'zone_five_milli': 0,
+            }},
+          },
+          {
+            'start': '2026-03-07T12:15:00Z', 'timezone_offset': '+02:00',
+            'score_state': 'SCORED', 'score': {'zone_duration': {'zone_zero_milli': 60000}},
+          },
+        ],
+      );
+      expect(batch.days['2026-03-06']!['zone13Min'], 1);
+      expect(batch.days['2026-03-07'], isNot(contains('workoutsZonesImported')));
+    });
+
+    test('API sync boundaries do not certify a partial cycle', () {
+      final mapped = WhoopImporter.mapApiRecords(
+        fromUtc: DateTime.utc(2026, 3, 6, 10),
+        beforeUtc: DateTime.utc(2026, 3, 7, 10),
+        cycles: [{
+          'id': 1, 'start': '2026-03-05T22:00:00Z',
+          'end': '2026-03-06T22:00:00Z', 'timezone_offset': '+01:00',
+          'score_state': 'SCORED', 'score': {'strain': 10},
+        }],
+        recoveries: const [], sleeps: const [],
+        workouts: [{
+          'start': '2026-03-06T12:00:00Z', 'timezone_offset': '+01:00',
+          'score_state': 'SCORED',
+          'score': {'zone_durations': {
+            'zone_one_milli': 60000, 'zone_two_milli': 0,
+            'zone_three_milli': 0, 'zone_four_milli': 0, 'zone_five_milli': 0,
+          }},
+        }],
+      );
+      expect(mapped.workouts, hasLength(1));
+      expect(mapped.days['2026-03-06'], isNot(contains('workoutsZonesImported')));
     });
 
     test('mapApiRecords extracts score.zone_durations when present without altering WhoopWorkoutRecord',

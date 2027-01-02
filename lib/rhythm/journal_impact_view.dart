@@ -97,14 +97,15 @@ class JournalImpactView extends StatelessWidget {
           heading: impactEmptyTitle,
           message: impactEmptyBody,
         ),
-      JournalImpactLoaded(cards: final cards) => _CardList(cards),
+      JournalImpactLoaded(cards: final cards) => _CardList(cards, s.imported),
     };
   }
 }
 
 class _CardList extends StatelessWidget {
   final List<ImpactCard> cards;
-  const _CardList(this.cards);
+  final bool imported;
+  const _CardList(this.cards, this.imported);
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +124,7 @@ class _CardList extends StatelessWidget {
         if (tags.isNotEmpty) ...[
           _SectionLabel(tagsSectionHeading),
           for (final (i, c) in tags) ...[
-            ImpactCardTile(c, key: Key('impact-card-$i')),
+            ImpactCardTile(c, imported: imported, key: Key('impact-card-$i')),
             const SizedBox(height: 12),
           ],
         ],
@@ -131,14 +132,14 @@ class _CardList extends StatelessWidget {
           if (tags.isNotEmpty) const SizedBox(height: 8),
           _SectionLabel(dosesSectionHeading),
           for (final (i, c) in doses) ...[
-            ImpactCardTile(c, key: Key('impact-card-$i')),
+            ImpactCardTile(c, imported: imported, key: Key('impact-card-$i')),
             const SizedBox(height: 12),
           ],
         ],
         const SizedBox(height: 4),
         Text(evidenceDisclaimer, style: _note),
         const SizedBox(height: 4),
-        Text(measuredOnlyNote, style: _note),
+        Text(imported ? fromWhoopHistory : measuredOnlyNote, style: _note),
       ],
     );
   }
@@ -160,7 +161,8 @@ class _SectionLabel extends StatelessWidget {
 /// One behaviour with its outcome lines. Tapping opens the evidence sheet.
 class ImpactCardTile extends StatelessWidget {
   final ImpactCard card;
-  const ImpactCardTile(this.card, {super.key});
+  final bool imported;
+  const ImpactCardTile(this.card, {this.imported = false, super.key});
 
   @override
   Widget build(BuildContext context) => Material(
@@ -171,7 +173,7 @@ class ImpactCardTile extends StatelessWidget {
     ),
     clipBehavior: Clip.antiAlias,
     child: InkWell(
-      onTap: () => showImpactEvidence(context, card),
+      onTap: () => showImpactEvidence(context, card, imported: imported),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 16, 14, 16),
         child: Column(
@@ -332,7 +334,7 @@ class _ConfidenceBadge extends StatelessWidget {
 
 /// Evidence sheet: every line's figure, evidence and adjusted q (or the plain
 /// note that none is reported), plus the association disclaimer.
-Future<void> showImpactEvidence(BuildContext context, ImpactCard card) =>
+Future<void> showImpactEvidence(BuildContext context, ImpactCard card, {bool imported = false}) =>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -383,7 +385,7 @@ Future<void> showImpactEvidence(BuildContext context, ImpactCard card) =>
                 const SizedBox(height: 20),
                 Text(evidenceDisclaimer, style: body.copyWith(fontSize: 13)),
                 const SizedBox(height: 6),
-                Text(measuredOnlyNote, style: _note),
+                Text(imported ? fromWhoopHistory : measuredOnlyNote, style: _note),
               ],
             ),
           ),
@@ -483,6 +485,8 @@ class BehaviorInsightsCard extends StatelessWidget {
               ),
               const SizedBox(height: 14),
               content,
+              if (s case JournalImpactLoaded(imported: true))
+                Text(fromWhoopHistory, style: _note),
             ],
           ),
         ),

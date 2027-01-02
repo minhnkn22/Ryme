@@ -1470,7 +1470,7 @@ void main() {
       final state = await t.runAsync(() async {
         final state = AppState.forTesting();
         state.repo = LocalRepositoryImpl(getProfileMap: () => const {});
-        Widget home(String today, {HomeData? data, List<String>? days}) =>
+        Widget home(String today, {HomeData? data, List<String>? days, bool loading = false}) =>
             MultiProvider(
               providers: [
                 ChangeNotifierProvider<AppState>.value(value: state),
@@ -1490,7 +1490,7 @@ void main() {
                     days: days ?? [today],
                     goDay: (_) {},
                     notices: const [],
-                    loading: false,
+                    loading: loading,
                   ),
                 ),
               ),
@@ -1513,7 +1513,12 @@ void main() {
         // saturation refusal already passed 14 nights, and an established user
         // (> 14 stored days, needMoreNights == null) has no wait to skip:
         // none of them is offered the shortcut.
+        await t.pumpWidget(home(today, data: HomeData(dayId: today), days: [], loading: true));
+        await settle();
+        expect(t.widget<Dashboard>(find.byType(Dashboard)).connect, isNull);
         for (final (other, days) in [
+          (HomeData(dayId: today, failedRings: const {HomeRingKind.recovery}), [today]),
+          (HomeData(dayId: today, pendingRings: const {HomeRingKind.recovery}), [today]),
           (
             HomeData(
               dayId: today,

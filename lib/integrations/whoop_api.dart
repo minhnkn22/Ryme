@@ -807,11 +807,15 @@ class WhoopApi extends ChangeNotifier {
     List<Map<String, dynamic>> recoveries,
     List<Map<String, dynamic>> sleeps,
     List<Map<String, dynamic>> workouts,
+    DateTime startUtc,
+    DateTime endUtc,
   ) => Isolate.run(() => WhoopImporter.mapApiRecords(
     cycles: cycles,
     recoveries: recoveries,
     sleeps: sleeps,
     workouts: workouts,
+    fromUtc: startUtc,
+    beforeUtc: endUtc,
   ));
 
   Future<WhoopImportResult> _runSync(
@@ -890,7 +894,9 @@ class WhoopApi extends ChangeNotifier {
 
     _assertSyncStillValid(authGen: authGen, connGen: connGen, guard: guard);
 
-    final mapped = await _mapBatch(cycles, recoveries, sleeps, workouts);
+    final mapped = await _mapBatch(
+      cycles, recoveries, sleeps, workouts, startUtc, endUtc,
+    );
     _assertSyncStillValid(authGen: authGen, connGen: connGen, guard: guard);
 
     if (mapped.multipleAccounts) {

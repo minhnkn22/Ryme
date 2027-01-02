@@ -457,6 +457,24 @@ void main() {
       }
     });
 
+    test('includes the first evening and excludes past and future outcomes', () async {
+      final refs = <Map<String, Object?>>[];
+      for (final i in [...List.generate(25, (i) => 365 - i), -1]) {
+        final evening = dayLabelBefore(anchorDay, i + 1)!;
+        final morning = dayLabelBefore(anchorDay, i)!;
+        await LocalDb.putJournal(evening, jsonEncode(i.isEven ? ['alcohol'] : []), '');
+        refs.add({'date': morning, 'channel': 'zip',
+          'json': jsonEncode({'recovery': i.isEven ? 39 : 84})});
+      }
+      await LocalDb.putRymeWhoopRef(refs, guard: (
+        generation: ResetGate.generation, identity: await LocalDb.storeIdentity(),
+      ));
+      final state = await loadJournalImpact(() async => {}, today: anchorDay);
+      final result = state as JournalImpactLoaded;
+      expect(result.imported, isTrue);
+      expect(result.cards.single.lines.single.evidence, contains('12 days with vs 12 without'));
+    });
+
     test('native insights ALWAYS win when present, even with WHOOP history on disk', () async {
       await seedWhoopAlcoholPattern();
 

@@ -1350,10 +1350,9 @@ class _PillarRow extends StatelessWidget {
   Widget _explain(BuildContext context, PillarResult r) {
     final l = MaterialLocalizations.of(context);
     final note = body.copyWith(fontSize: 12, color: _dim);
-    // Sleep hours and strength are the two pillars whose imported days enter
-    // the score, and their validDays already include them (healthspan.dart,
-    // `countsImported`).
-    final counted = pillar == Pillar.sleepHours || pillar == Pillar.strength;
+    final counted = r.importedScale ||
+        pillar == Pillar.sleepHours ||
+        pillar == Pillar.strength;
     final recentReason = recent?.value == null ? recent?.reason : null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),

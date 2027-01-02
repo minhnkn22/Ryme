@@ -58,6 +58,7 @@ PillarResult _row(
   Pillar p, {
   required double? value,
   double? years,
+  bool importedScale = false,
   int validDays = 120,
   int importedDays = 0,
   bool clamped = false,
@@ -72,6 +73,7 @@ PillarResult _row(
     scored: spec.verified && years != null,
     verified: spec.verified,
     clamped: clamped,
+    importedScale: importedScale,
     validDays: validDays,
     importedDays: importedDays,
     reason: reason,
@@ -519,6 +521,16 @@ void main() {
         HealthspanCopy.pillarScale(Pillar.restingHr).lowerIsBetter,
         isTrue,
       );
+    });
+
+    testWidgets('WHOOP resting heart rate shows only imported days scored', (t) async {
+      await _tall(t, HealthspanDetailScreen(data: _span(baseline: {
+        Pillar.restingHr: _row(Pillar.restingHr, value: 58, years: .2,
+            validDays: 25, importedDays: 25, importedScale: true),
+      })));
+      await _toggle(t, Pillar.restingHr);
+      expect(_in(Pillar.restingHr, find.text('0 native days · 25 imported days included')),
+          findsOneWidget);
     });
 
     testWidgets('a row opens to its status, sources and trend link', (t) async {

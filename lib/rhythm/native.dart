@@ -802,6 +802,9 @@ class _RhythmHomeState extends State<RhythmHome> {
       // or an established baseline has no wait left to skip.
       connect:
           today &&
+              !widget.loading &&
+              !widget.data.pendingRings.contains(HomeRingKind.recovery) &&
+              !widget.data.failedRings.contains(HomeRingKind.recovery) &&
               widget.data.recoveryState != 'night_in_progress' &&
               widget.data.readiness.isEmpty &&
               widget.data.readiness.note?.contains('unstable_baseline:') !=

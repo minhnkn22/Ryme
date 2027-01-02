@@ -45,7 +45,8 @@ sealed class JournalImpactState {
 
 final class JournalImpactLoaded extends JournalImpactState {
   final List<ImpactCard> cards;
-  const JournalImpactLoaded(this.cards);
+  final bool imported;
+  const JournalImpactLoaded(this.cards, {this.imported = false});
   bool get isEmpty => cards.isEmpty;
 }
 
@@ -72,7 +73,7 @@ Future<JournalImpactState> loadJournalImpact(
       return JournalImpactLoaded(native);
     }
     final whoop = await _loadWhoopJournalImpact(today: today);
-    return JournalImpactLoaded(whoop);
+    return JournalImpactLoaded(whoop, imported: whoop.isNotEmpty);
   } catch (_) {
     return const JournalImpactFailed();
   }
@@ -80,7 +81,7 @@ Future<JournalImpactState> loadJournalImpact(
 
 Future<List<ImpactCard>> _loadWhoopJournalImpact({String? today}) async {
   final anchor = today ?? todayLabel();
-  final since = dayLabelBefore(anchor, kWhoopJournalWindowDays);
+  final since = dayLabelBefore(anchor, kWhoopJournalWindowDays - 1);
   if (since == null || dayLabelBefore(anchor, 0) != anchor) return const [];
   final journalSince =
       dayLabelBefore(anchor, kWhoopJournalWindowDays + 1) ?? since;
@@ -90,18 +91,20 @@ Future<List<ImpactCard>> _loadWhoopJournalImpact({String? today}) async {
 
   final journalDates = <String>{
     for (final j in journal)
-      if (j['date'] case final String d when d.isNotEmpty) d,
+      if (j['date'] case final String d when d.isNotEmpty && d.compareTo(anchor) <= 0) d,
   };
   if (journalDates.length < _kMinJournalDates) return const [];
 
-  final refRows = await LocalDb.rymeWhoopRef(from: since);
+  final refRows = await LocalDb.rymeWhoopRef(
+    from: since, before: dayLabelBefore(anchor, -1),
+  );
   if (refRows.isEmpty) return const [];
 
   // Copy to plain sendable records before crossing into Isolate.run.
-  final plainJournal = <({String date, String tagsJson})>[
+  final plainJournal = <({String date, String tagsJson, int? lags})>[
     for (final j in journal)
-      if (j['date'] case final String d when d.isNotEmpty)
-        (date: d, tagsJson: (j['tags_json'] as String?) ?? ''),
+      if (j['date'] case final String d when d.isNotEmpty && d.compareTo(anchor) <= 0)
+        (date: d, tagsJson: (j['tags_json'] as String?) ?? '', lags: j['whoop_lags'] as int?),
   ];
   final plainRefs = <({String date, String json})>[
     for (final r in refRows)
@@ -160,7 +163,7 @@ const _whoopOutcomeDefs = <({
 /// outcomes from `ryme_whoop_ref`. Mirrors `LocalRepositoryImpl.getJournalInsights`
 /// including next-day padding (`shiftDayLabel(d, 1)`) for lag-1 evening habits.
 Map<String, dynamic> _computeWhoopJournalInsights(
-  List<({String date, String tagsJson})> journal,
+  List<({String date, String tagsJson, int? lags})> journal,
   List<({String date, String json})> refs,
 ) {
   final tagsByDate = <String, Set<String>>{};
@@ -176,12 +179,16 @@ Map<String, dynamic> _computeWhoopJournalInsights(
   final maps = <String, Map<String, double>>{
     for (final od in _whoopOutcomeDefs) od.key: <String, double>{},
   };
+  final lagsByDate = {for (final j in journal) j.date: j.lags};
   for (final r in refs) {
     final decoded = _decodeJsonMap(r.json);
     if (decoded == null) continue;
     for (final od in _whoopOutcomeDefs) {
       final v = _finiteNum(decoded[od.refKey]);
-      if (v != null) {
+      if (v != null && (switch (od.refKey) {
+        'rhr' || 'rmssd' => v > 0,
+        _ => v >= 0 && v <= 100,
+      })) {
         maps[od.key]![r.date] = v;
       }
     }
@@ -196,19 +203,39 @@ Map<String, dynamic> _computeWhoopJournalInsights(
   }.toList()
     ..sort();
 
-  final jdays = <ana.JournalDay>[
-    for (final d in journalDates) ana.JournalDay(d, tagsByDate[d] ?? const {}),
-  ];
   final outcomes = <String, List<double?>>{
     for (final od in _whoopOutcomeDefs)
       od.key: [for (final d in dates) maps[od.key]![d]],
   };
 
-  final corr = ana.journalCorrelations(
-    journal: jdays,
-    dates: dates,
-    outcomes: outcomes,
-  );
+  // A lag-1 answer alone cannot establish a lag-0 control, or vice versa.
+  // Let analytics apply its usual effect floors on each observed set, then
+  // adjust the permutation p-values once across the entire family.
+  final corr = <ana.JournalTagCorrelation>[];
+  for (final lag in [0, 1]) {
+    final journalForLag = <ana.JournalDay>[];
+    for (final entry in tagsByDate.entries) {
+      final tags = {
+        for (final tag in entry.value)
+          if ((ana.journalTagLagDays[tag] ?? 0) == lag) tag,
+      };
+      final mask = lagsByDate[entry.key];
+      if (mask != null && (mask & (1 << lag)) == 0) {
+        continue;
+      }
+      journalForLag.add(ana.JournalDay(entry.key, tags));
+    }
+    corr.addAll(ana.journalCorrelations(
+      journal: journalForLag,
+      dates: dates,
+      outcomes: outcomes,
+      fdrAlpha: 1,
+    ));
+  }
+  final adjusted = ana.benjaminiHochberg([
+    for (final tc in corr) for (final effect in tc.effects) effect.p,
+  ]);
+  var index = 0;
 
   final unitOf = {for (final od in _whoopOutcomeDefs) od.key: od.unit};
   final betterOf = {
@@ -219,7 +246,11 @@ Map<String, dynamic> _computeWhoopJournalInsights(
   final insights = <Map<String, dynamic>>[];
   for (final tc in corr) {
     for (final e in tc.effects) {
-      if (e.insufficient || !e.meaningful || e.pctChange == null) continue;
+      final q = adjusted[index++];
+      if (q == null || !q.isFinite || q > 0.10 ||
+          e.insufficient || !e.meaningful || e.pctChange == null) {
+        continue;
+      }
       final higherOnTag = e.higherSide == 'tagged';
       final betterWhenHigher = betterOf[e.outcome] ?? true;
       final helped = higherOnTag == betterWhenHigher;
@@ -233,7 +264,7 @@ Map<String, dynamic> _computeWhoopJournalInsights(
         'helped': helped,
         'n_with': e.nTagged,
         'n_without': e.nUntagged,
-        if (e.q != null && e.q!.isFinite) 'q': e.q,
+        'q': q,
       });
     }
   }
@@ -379,7 +410,7 @@ class _CardBuilder {
   ];
   final evidence = evidenceParts.isEmpty ? null : evidenceParts.join(' · ');
 
-  // Tag correlations do not return a q-value; never invent a confidence tier.
+  // Native responses can omit q. Never invent a confidence tier.
   final confidence = formatAdjustedQ(_finiteNum(row['q']));
 
   return (

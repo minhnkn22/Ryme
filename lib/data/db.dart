@@ -6940,6 +6940,9 @@ class LocalDb {
         updated_at INTEGER NOT NULL
       )
     ''');
+    // NULL means a whole-day (manual or legacy) entry. Imported buckets
+    // record which lag groups were answered, including explicit "no" answers.
+    await _addColumnIfMissing(db, 'journal', 'whoop_lags', 'INTEGER');
     await _createJournalMetric(db);
     await _createJournalFieldDef(db);
     await _createLabTables(db);
@@ -17241,6 +17244,38 @@ class LocalDb {
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
+
+  /// Merge against the latest manual edit under the same reset/store gate as
+  /// the WHOOP reference. Keep coverage and the journal entry atomic.
+  static Future<void> mergeWhoopJournal(
+    String date, {
+    required RymeWriteGuard guard,
+    required Set<int> lags,
+    required ({String tagsJson, String note}) Function(
+      Map<String, Object?>? existing,
+    ) merge,
+  }) => _withCommitGate(() async {
+    _refuseAfterReset(guard.generation);
+    final db = await instance;
+    await db.transaction((txn) async {
+      await _ldbAssertRymeGuard(txn, guard);
+      final existing = (await txn.query('journal',
+          where: 'date = ?', whereArgs: [date])).firstOrNull;
+      final entry = merge(existing);
+      final previous = existing?['whoop_lags'] as int?;
+      final coverage = existing != null && previous == null
+          ? null
+          : lags.fold<int>(previous ?? 0, (mask, lag) => mask | (1 << lag));
+      await txn.insert('journal', {
+        'date': date,
+        'tags_json': entry.tagsJson,
+        'note': entry.note,
+        'whoop_lags': coverage,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      _refuseAfterReset(guard.generation);
+    });
+  });
 
   /// Recent journal rows, newest first. [sinceDaysEpoch] (a YYYY-MM-DD label) is
   /// an optional inclusive lower bound on `date`.

@@ -92,6 +92,7 @@ typedef PillarResult = ({
   bool scored,
   bool verified,
   bool clamped,
+  bool importedScale,
   int validDays,
   int importedDays,
   String? reason,
@@ -572,11 +573,17 @@ _computePace({
         r.scored &&
         r.verified &&
         r.years != null) {
-      final bImported = _usesImportedFallbackScale(p, baseline.pillars[p]);
-      final rImported = _usesImportedFallbackScale(p, recent.pillars[p]);
-      if (bImported != rImported) continue;
+      if (b.importedScale != r.importedScale) {
+        return (
+          pace: null,
+          clamped: false,
+          intersection: const {},
+          scales: const {},
+          reason: 'Measurements changed between the two windows',
+        );
+      }
       intersection.add(p);
-      scales[p] = bImported;
+      scales[p] = b.importedScale;
     }
   }
   if (intersection.length < kHealthspanMinPacePillars) {
@@ -675,6 +682,7 @@ List<PillarResult> _scoreWindow(
     scored: false,
     verified: spec.verified,
     clamped: false,
+    importedScale: false,
     validDays: validDays,
     importedDays: importedDays,
     reason: reason,
@@ -762,6 +770,7 @@ List<PillarResult> _scoreWindow(
       scored: true,
       verified: true,
       clamped: c13,
+      importedScale: useImported,
       validDays: valid13,
       importedDays: i13.length,
       reason: z13In?.reason,
@@ -774,6 +783,7 @@ List<PillarResult> _scoreWindow(
       scored: true,
       verified: true,
       clamped: jointClamped && !c13,
+      importedScale: useImported,
       validDays: valid45,
       importedDays: i45.length,
       reason: z45In?.reason,
@@ -813,6 +823,7 @@ PillarResult _scoreSinglePillar(
     scored: false,
     verified: spec.verified,
     clamped: false,
+    importedScale: false,
     validDays: validDays,
     importedDays: importedDays,
     reason: reason ?? input?.reason,
@@ -862,6 +873,7 @@ PillarResult _scoreSinglePillar(
       scored: true,
       verified: true,
       clamped: isClamped,
+      importedScale: false,
       validDays: validDays,
       importedDays: importedDays,
       reason: input?.reason,
@@ -882,6 +894,7 @@ PillarResult _scoreSinglePillar(
     scored: true,
     verified: true,
     clamped: raw != capped,
+    importedScale: scoredFromImportedFallback,
     validDays: validDays,
     importedDays: importedDays,
     reason: input?.reason,
@@ -938,16 +951,6 @@ String? _normalizeSex(String? sex) {
     'f' || 'female' => 'f',
     _ => null,
   };
-}
-
-bool _usesImportedFallbackScale(Pillar pillar, PillarInput? input) {
-  if (pillar != Pillar.restingHr &&
-      pillar != Pillar.zones13 &&
-      pillar != Pillar.zones45) {
-    return false;
-  }
-  if (input == null || input.value == null) return false;
-  return input.nativeDates.isEmpty && input.importedDates.isNotEmpty;
 }
 
 bool _samePillarScales(Map<Pillar, bool> a, Map<Pillar, bool> b) {
