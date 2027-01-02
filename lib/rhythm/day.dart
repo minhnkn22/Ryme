@@ -143,6 +143,11 @@ class DayReadings {
   /// Display-only Recovery estimate. Native [recovery] always wins over it.
   final SeedDial? seed;
 
+  /// True when an enabled WHOOP baseline (>= 14 recent WHOOP nights with
+  /// Recovery signals) is already on disk, so a morning with no overnight
+  /// sleep is waiting on sleep rather than building a 14-night baseline.
+  final bool whoopBaselineReady;
+
   /// The label every seeded figure outside its own dial carries.
   final String seedTag;
 
@@ -163,6 +168,7 @@ class DayReadings {
   final Set<String>? journalDays;
   const DayReadings({
     this.seed,
+    this.whoopBaselineReady = false,
     this.seedTag = ParityCopy.estimateBadge,
     this.weekSeeds = const {},
     this.muscularPoints,
@@ -287,6 +293,21 @@ class DayReadings {
       !sleepPending &&
       !vitalsOnly;
 
+  /// A WHOOP baseline is already loaded and enabled, and today simply has no
+  /// overnight sleep/HRV/RHR readings yet — waiting on sleep, not calibration.
+  bool get waitingForSleep =>
+      recovery == null &&
+      !seeded &&
+      !exportedRecovery &&
+      nativeDay &&
+      !provisional &&
+      !sleepPending &&
+      !vitalsOnly &&
+      whoopBaselineReady &&
+      minutes == null &&
+      hrv == null &&
+      resting == null;
+
   /// Lifting may be added to Strain only when nothing else moved the dial: an
   /// export, an open-model score and a personal shift each rule it out.
   bool get strainBlends =>
@@ -308,7 +329,8 @@ class DayReadings {
   };
   String get heading {
     if (provisional || sleepPending) return 'Syncing your night';
-    if (recovery == null) return 'Building your baseline';
+    if (waitingForSleep) return 'No overnight sleep recorded';
+    if (recovery == null && !seeded) return 'Building your baseline';
     if (openScores.containsKey('strain')) return 'Your cycle';
     if (target != null && strain != null && strain! >= target!) {
       return 'Strain target reached';
@@ -320,14 +342,19 @@ class DayReadings {
     if (provisional || sleepPending) {
       return 'Your band is still syncing. The overnight readings may change.';
     }
-    if (recovery == null) {
+    if (waitingForSleep) {
+      return 'Your WHOOP baseline is ready. Wear your band overnight so Ryme can score your Recovery.';
+    }
+    if (recovery == null && !seeded) {
       return recoveryReason ??
           'Recovery needs enough overnight readings to establish your personal range. Tap Recovery to see what’s missing.';
     }
     final rest = minutes == null
         ? ''
         : ' You slept ${hours(minutes)}${sleep == null ? '' : ' of your ${hours(need)} sleep need'}.';
-    final recoveryLabel = scores[1].number;
+    final recoveryLabel = seeded
+        ? figure(seed!.score.clamp(0.0, 100.0))
+        : scores[1].number;
     if (openScores.containsKey('strain') ||
         openScores.containsKey('recovery')) {
       return 'Recovery $recoveryLabel%. ${strain == null ? '' : 'Strain ${scores[2].number}. '}${rest.trim()}';
@@ -541,13 +568,15 @@ class DayReadings {
             ? 'WHOOP export'
             : provisional
             ? 'Provisional'
+            : waitingForSleep
+            ? 'No sleep'
             : recovery == null
             ? 'Calibrating'
             : '',
         route: Destination.recovery,
         explanation: exportedRecovery
             ? 'This is the Recovery score saved in your WHOOP export for this morning.'
-            : recovery == null
+            : recovery == null && !seeded
             ? summary
             : 'OpenStrap compares eligible overnight signals with your own baseline. Heart rate variability, resting heart rate, breathing rate and settled skin temperature can contribute. This is an estimate.',
         stats: [

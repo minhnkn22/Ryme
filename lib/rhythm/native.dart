@@ -46,7 +46,7 @@ import '../ui2/screens/readiness_detail.dart';
 import '../ui2/screens/sleep_detail.dart';
 import '../ui2/screens/workout_screen.dart';
 import 'hubs.dart';
-import '../ui2/profile/data.dart' show DataScreen;
+import '../ui2/profile/data.dart' show DataScreen, DataSection;
 import '../ui2/screens/wellness_screen.dart' show WellnessScreen;
 import '../ui2/screens/calm_breathing.dart' show CalmBreathing;
 import '../ui2/app_shell.dart' show ShellDomain;
@@ -167,6 +167,9 @@ class DayExtras {
 
   /// False when there is too little recent WHOOP history to estimate from.
   final bool whoopHistory;
+
+  /// True when at least 14 recent WHOOP nights with Recovery signals exist.
+  final bool whoopBaselineReady;
   const DayExtras({
     this.stressDay,
     this.muscularPoints,
@@ -175,6 +178,7 @@ class DayExtras {
     this.seed,
     this.weekSeeds = const {},
     this.whoopHistory = true,
+    this.whoopBaselineReady = false,
     this.week = const [],
     this.nights = const {},
     this.strengthMin,
@@ -193,6 +197,7 @@ class DayExtras {
     SeedRecovery? seed,
     Map<String, double>? weekSeeds,
     bool? whoopHistory,
+    bool? whoopBaselineReady,
   }) => DayExtras(
     week: week,
     nights: nights,
@@ -212,6 +217,7 @@ class DayExtras {
     seed: seed,
     weekSeeds: weekSeeds ?? this.weekSeeds,
     whoopHistory: whoopHistory ?? this.whoopHistory,
+    whoopBaselineReady: whoopBaselineReady ?? this.whoopBaselineReady,
   );
 
   static Future<DayExtras> read(
@@ -378,6 +384,7 @@ DayReadings readingsOf(
   ModelSettings settings = const ModelSettings(),
   bool today = false,
   SeedRecovery? seed,
+  bool whoopBaselineReady = false,
   double? muscularPoints,
   bool vitalsOnly = false,
 }) {
@@ -420,6 +427,9 @@ DayReadings readingsOf(
             explanation: kSeedEstimateDisclosure,
           )
         : null,
+    whoopBaselineReady: !vitalsOnly &&
+        whoopBaselineReady &&
+        d.recoveryState != 'night_in_progress',
     seedTag: kSeedEstimateLabel,
     weekSeeds: vitalsOnly ? const {} : extra.weekSeeds,
     muscularPoints: vitalsOnly ? null : muscularPoints,
@@ -657,6 +667,7 @@ class _RhythmHomeState extends State<RhythmHome> {
         seed: extra.seed,
         weekSeeds: extra.weekSeeds,
         whoopHistory: extra.whoopHistory,
+        whoopBaselineReady: extra.whoopBaselineReady,
       ),
     );
     if (repo is! LocalRepositoryImpl) return;
@@ -675,6 +686,7 @@ class _RhythmHomeState extends State<RhythmHome> {
     SeedRecovery? seed;
     Map<String, double> week = const {};
     bool history = true;
+    bool baselineReady = false;
     try {
       if (SeedStore.enabled) {
         await backfillWhoopRefFromImports();
@@ -689,16 +701,20 @@ class _RhythmHomeState extends State<RhythmHome> {
           dayLabelBefore(day, -1)!,
         );
         week = {for (final e in published.entries) e.key: e.value.score};
-        if (seed == null) {
+        if (seed != null) {
+          baselineReady = true;
+        } else {
           final refs = await LocalDb.rymeWhoopRef(
             from: dayLabelBefore(day, kSeedWhoopMaxAgeDays),
             before: day,
           );
           history = refs.length >= kSeedLevelMinNights;
+          baselineReady = _hasWhoopBaselineSignals(refs);
         }
       }
     } catch (_) {
       seed = null;
+      baselineReady = false;
     }
     if (!mounted || token != generation) return;
     setState(
@@ -706,8 +722,29 @@ class _RhythmHomeState extends State<RhythmHome> {
         seed: seed,
         weekSeeds: week,
         whoopHistory: history,
+        whoopBaselineReady: baselineReady,
       ),
     );
+  }
+
+  static bool _hasWhoopBaselineSignals(List<Map<String, dynamic>> refs) {
+    var usable = 0;
+    for (final r in refs) {
+      final raw = r['json'];
+      if (raw is! String || raw.isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) continue;
+        bool pos(Object? v) => v is num && v.isFinite && v > 0;
+        if (pos(decoded['rmssd']) ||
+            pos(decoded['rhr']) ||
+            pos(decoded['resp'])) {
+          usable++;
+          if (usable >= ana.readinessCompositeMinBaseline) return true;
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   Future<void> _readModel(int token) async {
@@ -764,6 +801,7 @@ class _RhythmHomeState extends State<RhythmHome> {
       today: today,
       // Checked here too, so switching the estimate off takes effect at once.
       seed: SeedStore.enabled ? extra.seed : null,
+      whoopBaselineReady: SeedStore.enabled && extra.whoopBaselineReady,
       muscularPoints: settings.enabled && _modelled != day
           ? null
           : extra.muscularPoints,
@@ -809,13 +847,17 @@ class _RhythmHomeState extends State<RhythmHome> {
               widget.data.readiness.isEmpty &&
               widget.data.readiness.note?.contains('unstable_baseline:') !=
                   true &&
+              !extra.whoopBaselineReady &&
               (widget.data.readiness.needMoreNights != null ||
                   widget.days.length <= ana.readinessCompositeMinBaseline)
           ? () {
               if (!mounted) return;
               _visit(
                 WhoopConnectScreen(
-                  onImportZip: () async => go(context, const DataScreen()),
+                  onImportZip: () async => go(
+                    context,
+                    const DataScreen(section: DataSection.import),
+                  ),
                 ),
               );
             }
@@ -1862,7 +1904,10 @@ Widget rhythmHub(BuildContext c, int index, ValueChanged<ShellDomain> select) {
       ToolPage.healthspan => const HealthspanPage(),
       ToolPage.healthDetails => const _HealthDetails(),
       ToolPage.whoop => WhoopConnectScreen(
-        onImportZip: () async => go(c, const DataScreen()),
+        onImportZip: () async => go(
+          c,
+          const DataScreen(section: DataSection.import),
+        ),
       ),
       ToolPage.activity || ToolPage.sleep => null,
     };

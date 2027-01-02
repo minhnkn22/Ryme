@@ -1584,5 +1584,59 @@ void main() {
       await t.pumpWidget(const SizedBox());
       state!.dispose();
     });
+
+    test('seeded Recovery day uses "Your day ahead" and seeded summary, not "Building your baseline"', () {
+      const seededDay = DayReadings(
+        seed: (score: 78.0, note: 'Seeded', explanation: 'Estimate'),
+        minutes: 435,
+        need: 465,
+        strain: 8.4,
+        target: 14.2,
+      );
+      expect(seededDay.seeded, isTrue);
+      expect(seededDay.waitingForSleep, isFalse);
+      expect(seededDay.heading, 'Your day ahead');
+      expect(seededDay.summary, contains('With 78% recovery'));
+      expect(seededDay.summary, isNot(contains('Building your baseline')));
+      expect(seededDay.scores[1].note, 'Seeded');
+    });
+
+    test('ready WHOOP baseline with no overnight sleep shows honest sleep-wait copy instead of Calibrating', () {
+      const noSleepDay = DayReadings(
+        whoopBaselineReady: true,
+        recoveryReason: 'Wear your band for 14 more nights to establish your baseline.',
+      );
+      expect(noSleepDay.seeded, isFalse);
+      expect(noSleepDay.waitingForSleep, isTrue);
+      expect(noSleepDay.heading, 'No overnight sleep recorded');
+      expect(
+        noSleepDay.summary,
+        'Your WHOOP baseline is ready. Wear your band overnight so Ryme can score your Recovery.',
+      );
+      expect(noSleepDay.scores[1].note, 'No sleep');
+
+      // When night_in_progress is active, native.dart withholds whoopBaselineReady.
+      final inProgress = readingsOf(
+        HomeData(
+          dayId: '2026-04-12',
+          recoveryState: 'night_in_progress',
+          readiness: const Metric(),
+        ),
+        const DayExtras(whoopBaselineReady: true),
+        whoopBaselineReady: true,
+      );
+      expect(inProgress.waitingForSleep, isFalse);
+      expect(inProgress.summary, contains('Sleep is still in progress'));
+
+      // When sleep/HRV exists but seed wasn't produced, stay honest (not "No overnight sleep").
+      const withVitalsNoSeed = DayReadings(
+        whoopBaselineReady: true,
+        minutes: 420,
+        hrv: 60,
+        resting: 55,
+      );
+      expect(withVitalsNoSeed.waitingForSleep, isFalse);
+      expect(withVitalsNoSeed.heading, 'Building your baseline');
+    });
   });
 }
