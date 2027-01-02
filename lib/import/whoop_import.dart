@@ -4,7 +4,8 @@
 // 1 Hz — so (unlike the NOOP raw import) this maps to derived-snapshot days, the
 // same shape as the cloud import. We recognise the file by its header columns:
 //   • physiological_cycles.csv / sleeps.csv → per-day recovery / sleep / strain
-//   • workouts.csv → sessions
+//   • workouts.csv → sessions (+ HR Zone 1–5 minutes in ryme_whoop_ref)
+//   • journal_entries.csv → per-day journal tags & notes (including control days)
 //
 // Robust to column add/reorder: every field is read BY HEADER NAME (with a few
 // known aliases), never by fixed position. Lenient timestamp parsing. Days are
@@ -16,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:openstrap_analytics/onehz.dart' as ana;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 
@@ -28,7 +30,8 @@ import '../data/storage_operation.dart';
 import '../health/health_export.dart';
 import '../sync/reset_gate.dart';
 import 'import_container.dart';
-import 'journal_csv_import.dart' show parseCsv;
+import 'journal_csv_import.dart'
+    show kMaxNoteChars, kMaxTagChars, kMaxTagsPerDay, parseCsv;
 
 /// A single workout record ready for [WhoopImporter.importRecords].
 typedef WhoopWorkoutRecord = ({
@@ -73,11 +76,19 @@ class WhoopImportResult {
   /// no file is to blame for it, so it is not a file's error.
   final Object? finalizeError;
 
-  WhoopImportResult(this.days, this.workouts,
-      [this.skippedExistingDays = 0,
-      this.unrecognisedFiles = const [],
-      this.failedFiles = const {},
-      this.finalizeError]);
+  /// Distinct calendar days imported from `journal_entries.csv` (including
+  /// control days where all questions were answered false).
+  final int journalDays;
+
+  WhoopImportResult(
+    this.days,
+    this.workouts, [
+    this.skippedExistingDays = 0,
+    this.unrecognisedFiles = const [],
+    this.failedFiles = const {},
+    this.finalizeError,
+    this.journalDays = 0,
+  ]);
 }
 
 /// Thrown when a vendor import wrote some rows before failing.
@@ -197,9 +208,176 @@ class WhoopImporter {
     'sieste': 'nap',
     "heure de début de l'entraînement": 'workout start time',
     "heure de fin de l'entraînement": 'workout end time',
+    'durée (min)': 'duration (min)',
     "nom de l'activité": 'activity name',
     'effort activité': 'activity strain',
+    'zone fc 1 %': 'hr zone 1 %',
+    'zone fc 2 %': 'hr zone 2 %',
+    'zone fc 3 %': 'hr zone 3 %',
+    'zone fc 4 %': 'hr zone 4 %',
+    'zone fc 5 %': 'hr zone 5 %',
+    'texte de la question': 'question text',
+    'a répondu oui': 'answered yes',
   };
+
+  static const List<List<String>> _hrZoneCols = [
+    ['hr zone 1 %', 'hr zone 1 (%)'],
+    ['hr zone 2 %', 'hr zone 2 (%)'],
+    ['hr zone 3 %', 'hr zone 3 (%)'],
+    ['hr zone 4 %', 'hr zone 4 (%)'],
+    ['hr zone 5 %', 'hr zone 5 (%)'],
+  ];
+
+  static const Map<String, String> _whoopJournalTags = {
+    'have any alcoholic drinks': 'alcohol',
+    'consumed alcohol': 'alcohol',
+    'drank alcohol': 'alcohol',
+    'consumed caffeine': 'caffeine',
+    'had caffeine': 'caffeine',
+    'ate food close to bedtime': 'late meal',
+    'ate a late meal': 'late meal',
+    'late meal': 'late meal',
+    'read (non-screened device) while in bed': 'read_in_bed',
+    'read while in bed': 'read_in_bed',
+    'viewed a screened device while in bed': 'screens late',
+    'used a screened device in bed': 'screens late',
+    'screen time before bed': 'screens late',
+    'wore blue-light blocking glasses': 'blue_light_glasses',
+    'wore blue light blocking glasses': 'blue_light_glasses',
+    'slept in a dark room': 'dark_room',
+    'slept in a cool room': 'cool_room',
+    'slept in your own bed': 'own_bed',
+    'followed an intermittent fasting diet': 'intermittent_fasting',
+    'intermittent fasting': 'intermittent_fasting',
+    'followed a ketogenic diet': 'keto',
+    'ketogenic diet': 'keto',
+    'followed a vegetarian diet': 'vegetarian',
+    'followed a vegan diet': 'vegan',
+    'followed a paleo diet': 'paleo',
+    'followed a plant-based diet': 'plant_based',
+    'used marijuana': 'cannabis',
+    'consumed cannabis': 'cannabis',
+    'cannabis': 'cannabis',
+    'took a magnesium supplement': 'magnesium',
+    'took magnesium': 'magnesium',
+    'magnesium': 'magnesium',
+    'took ashwaganda': 'ashwagandha',
+    'took ashwagandha': 'ashwagandha',
+    'ashwaganda': 'ashwagandha',
+    'ashwagandha': 'ashwagandha',
+    'shared your bed': 'shared_bed',
+    'shared bed': 'shared_bed',
+    'slept with a pet': 'pet_in_bed',
+    'shared bed with a pet': 'pet_in_bed',
+    'wore a sleep mask': 'sleep_mask',
+    'sleep mask': 'sleep_mask',
+    'wore earplugs': 'earplugs',
+    'wore ear plugs': 'earplugs',
+    'wore mouth tape': 'mouth_tape',
+    'mouth taped': 'mouth_tape',
+    'used a sound machine': 'sound_machine',
+    'used white noise': 'sound_machine',
+    'took melatonin': 'melatonin',
+    'melatonin': 'melatonin',
+    'hydrated': 'hydrated',
+    'sufficiently hydrated': 'hydrated',
+    'stayed hydrated': 'hydrated',
+    'experienced high stress': 'stress',
+    'high stress': 'stress',
+    'felt stressed': 'stress',
+    'stretching': 'stretching',
+    'stretched': 'stretching',
+    'sauna': 'sauna',
+    'used a sauna': 'sauna',
+    'ice bath': 'cold plunge',
+    'cold plunge': 'cold plunge',
+    'took an ice bath': 'cold plunge',
+    'took a cold plunge': 'cold plunge',
+    'took a cold shower': 'cold_shower',
+    'took creatine': 'creatine',
+    'creatine': 'creatine',
+    'masturbated': 'masturbated',
+    'had sex': 'sex',
+    'sexual activity': 'sex',
+    'meditated': 'meditation',
+    'meditation': 'meditation',
+    'practiced breathwork': 'breathwork',
+    'breathwork': 'breathwork',
+    'took vitamin d': 'vitamin_d',
+    'took a vitamin d supplement': 'vitamin_d',
+    'took zinc': 'zinc',
+    'took a zinc supplement': 'zinc',
+    'took fish oil': 'omega_3',
+    'took omega-3': 'omega_3',
+    'took omega 3': 'omega_3',
+    'took electrolytes': 'electrolytes',
+    'consumed electrolytes': 'electrolytes',
+    'took cbd': 'cbd',
+    'used cbd': 'cbd',
+    'took a multivitamin': 'multivitamin',
+    'took probiotics': 'probiotics',
+    'took a probiotic': 'probiotics',
+    'worked out late': 'late_workout',
+    'exercised late': 'late_workout',
+    'worked out': 'workout',
+    'exercised': 'workout',
+    'traveled': 'travel',
+    'travelled': 'travel',
+    'traveled on a plane': 'travel',
+    'felt sick': 'sick',
+    'sick': 'sick',
+    'illness': 'sick',
+    'napped': 'nap',
+    'took a nap': 'nap',
+    'spent time outdoors': 'sunlight',
+    'got morning sunlight': 'sunlight',
+    'received a massage': 'massage',
+    'massage': 'massage',
+    'foam rolled': 'foam_rolling',
+    'foam rolling': 'foam_rolling',
+    'used percussion therapy': 'percussion_therapy',
+    'theragun': 'percussion_therapy',
+    'snored': 'snoring',
+    'had nicotine': 'nicotine',
+    'used nicotine': 'nicotine',
+    'consumed added sugar': 'added_sugar',
+    'ate added sugar': 'added_sugar',
+    'consumed dairy': 'dairy',
+    'ate dairy': 'dairy',
+    'consumed gluten': 'gluten',
+    'ate gluten': 'gluten',
+  };
+
+  /// Maps a WHOOP journal `Question text` value to a concise canonical tag
+  /// (≤ [kMaxTagChars] chars). Known standard WHOOP questions map to short
+  /// canonical tags; any other non-empty question deterministically normalizes
+  /// to clean `snake_case`. Returns null when no usable text remains.
+  @visibleForTesting
+  static String? normalizeJournalTag(String questionText) {
+    final trimmed = questionText.trim();
+    if (trimmed.isEmpty) return null;
+    final key = trimmed
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .replaceAll(RegExp(r'[?؟]+$'), '')
+        .trim();
+    if (key.isEmpty) return null;
+    final mapped = _whoopJournalTags[key];
+    if (mapped != null) return mapped;
+
+    // Unknown question: strip parentheticals, collapse punctuation/spaces to
+    // clean snake_case, and cap at kMaxTagChars without trailing underscores.
+    var slug = key
+        .replaceAll(RegExp(r'\([^)]*\)'), ' ')
+        .replaceAll(RegExp(r"['’]"), '')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+    if (slug.isEmpty) return null;
+    if (slug.length > kMaxTagChars) {
+      slug = slug.substring(0, kMaxTagChars).replaceAll(RegExp(r'_+$'), '');
+    }
+    return slug.isEmpty ? null : slug;
+  }
 
   /// Import one or more WHOOP export CSVs. Derived snapshots only. Pass [engine]
   /// + [profile] to run the cross-day rollup / baseline refresh once at the end.
@@ -402,10 +580,18 @@ class WhoopImporter {
       for (final rp in resolved.paths) {
         (partsOf[resolved.origin[rp] ?? rp] ??= []).add(rp);
       }
-      return WhoopImportResult(r.days, r.workouts, r.skippedExistingDays, [
-        for (final e in partsOf.entries)
-          if (e.value.every(bad.contains)) e.key
-      ], failed, finalizeError);
+      return WhoopImportResult(
+        r.days,
+        r.workouts,
+        r.skippedExistingDays,
+        [
+          for (final e in partsOf.entries)
+            if (e.value.every(bad.contains)) e.key,
+        ],
+        failed,
+        finalizeError,
+        r.journalDays,
+      );
     } finally {
       // Anything unpacked from an archive is ours to clean up, success or not.
       await resolved.dispose();
@@ -429,10 +615,29 @@ class WhoopImporter {
     return col;
   }
 
-  static void _addDay(Map<String, Map<String, dynamic>> days, _Row row) {
+  static void _addDay(
+    Map<String, Map<String, dynamic>> days,
+    _Row row, {
+    Map<int, String>? cycleDateByStart,
+    Set<int>? wakeAnchoredStarts,
+  }) {
     final extracted = _extractDayFields(row);
     if (extracted == null) return;
     final (date, fields) = extracted;
+    if (cycleDateByStart != null) {
+      final zone = row.get(_zoneCols);
+      final cycleStart = parseExportTs(row.get(['cycle start time']), zone: zone);
+      if (cycleStart != null) {
+        final hasWake = fields['sleepWake'] != null;
+        if (hasWake) {
+          cycleDateByStart[cycleStart] = date;
+          wakeAnchoredStarts?.add(cycleStart);
+        } else if (wakeAnchoredStarts == null ||
+            !wakeAnchoredStarts.contains(cycleStart)) {
+          cycleDateByStart.putIfAbsent(cycleStart, () => date);
+        }
+      }
+    }
     final merged = days.putIfAbsent(date, () => {});
     for (final e in fields.entries) {
       merged.update(e.key, (old) => e.value ?? old, ifAbsent: () => e.value);
@@ -548,6 +753,12 @@ class WhoopImporter {
     // file's data. Merge is "new non-null value wins, else keep prior" so the
     // outcome doesn't depend on file order.
     final pendingDays = <String, Map<String, dynamic>>{};
+    final cycleDateByStart = <int, String>{};
+    final wakeAnchoredStarts = <int>{};
+    final workoutZoneSamples = <int, _WorkoutZoneSample>{};
+    final journalSamples = <_JournalRowSample>[];
+    var sawWorkoutsWithZones = false;
+    var journalDays = 0;
     Set<String> deletedWorkouts;
     try {
       deletedWorkouts = await deletedWorkoutIds();
@@ -560,85 +771,182 @@ class WhoopImporter {
     final fileErrors = <String, Object>{};
     try {
       for (final path in csvPaths) {
-      _stopIfReset(guard.generation);
-      try {
-      final rows = await _readCsv(path);
-      if (rows.isEmpty) {
-        unrecognised.add(path);
-        continue;
-      }
-      final header = rows.first;
-      final col = _columns(header);
-      final kind = _classify(col);
-      if (kind == _Kind.unknown) {
-        headersSeen.add(header.take(6).join(', '));
-        unrecognised.add(path);
-        continue;
-      }
-      // Count the file as recognised on its HEADER, before the empty check
-      // below: an export whose files carry the right columns but no rows (a
-      // week with no workouts, say) is a valid export we simply have nothing
-      // to import from. Skipping it first made it indistinguishable from a
-      // file we don't understand, and the caller then told the user to
-      // re-download in English.
-      recognisedFiles++;
-      if (rows.length < 2) continue;
-      for (var r = 1; r < rows.length; r++) {
-        final f = rows[r];
-        if (f.isEmpty) continue;
-        final row = _Row(col, f);
+        _stopIfReset(guard.generation);
+        try {
+          final rows = await _readCsv(path);
+          if (rows.isEmpty) {
+            unrecognised.add(path);
+            continue;
+          }
+          final header = rows.first;
+          final col = _columns(header);
+          final kind = _classify(col);
+          if (kind == _Kind.unknown) {
+            headersSeen.add(header.take(6).join(', '));
+            unrecognised.add(path);
+            continue;
+          }
+          // Count the file as recognised on its HEADER, before the empty check
+          // below: an export whose files carry the right columns but no rows (a
+          // week with no workouts, say) is a valid export we simply have nothing
+          // to import from. Skipping it first made it indistinguishable from a
+          // file we don't understand, and the caller then told the user to
+          // re-download in English.
+          recognisedFiles++;
+          final fileHasHrZones =
+              kind == _Kind.workout && _hasHrZoneCols(col);
+          if (rows.length < 2) {
+            if (fileHasHrZones) sawWorkoutsWithZones = true;
+            continue;
+          }
+          final fileZoneSamples = <int, _WorkoutZoneSample>{};
+          final fileJournalSamples = <_JournalRowSample>[];
+          for (var r = 1; r < rows.length; r++) {
+            final f = rows[r];
+            if (f.isEmpty) continue;
+            final row = _Row(col, f);
 
-        if (kind == _Kind.workout) {
-          if (await _writeWorkout(row, deletedWorkouts)) workouts++;
-        } else if (kind == _Kind.day) {
-          _addDay(pendingDays, row);
+            if (kind == _Kind.workout) {
+              if (await _writeWorkout(row, deletedWorkouts)) workouts++;
+              if (fileHasHrZones) {
+                final sample = _extractWorkoutZoneSample(row);
+                if (sample != null) {
+                  fileZoneSamples[sample.workoutStart] = sample;
+                }
+              }
+            } else if (kind == _Kind.day) {
+              _addDay(
+                pendingDays,
+                row,
+                cycleDateByStart: cycleDateByStart,
+                wakeAnchoredStarts: wakeAnchoredStarts,
+              );
+            } else if (kind == _Kind.journal) {
+              final sample = _extractJournalSample(row);
+              if (sample != null) fileJournalSamples.add(sample);
+            }
+          }
+          if (fileHasHrZones) {
+            sawWorkoutsWithZones = true;
+            workoutZoneSamples.addAll(fileZoneSamples);
+          } else if (kind == _Kind.journal) {
+            journalSamples.addAll(fileJournalSamples);
+          }
+        } catch (e) {
+          if (e is StateError || e is DatabaseException) rethrow;
+          fileErrors[path] = e;
         }
       }
-      } catch (e) {
-        if (e is StateError || e is DatabaseException) rethrow;
-        fileErrors[path] = e;
+
+      // Accumulate workout HR Zone 1–3 and Zone 4–5 minutes per cycle date now
+      // that all day files in the batch have populated [cycleDateByStart].
+      final zonesByDate = <String, ({double z13, double z45})>{};
+      if (sawWorkoutsWithZones) {
+        for (final sample in workoutZoneSamples.values) {
+          final date = _resolveWorkoutZoneDate(sample, cycleDateByStart);
+          final prev = zonesByDate[date];
+          zonesByDate[date] = (
+            z13: (prev?.z13 ?? 0.0) + sample.z13,
+            z45: (prev?.z45 ?? 0.0) + sample.z45,
+          );
+        }
+        for (final entry in pendingDays.entries) {
+          final z = zonesByDate[entry.key];
+          entry.value['zone13Min'] = z?.z13 ?? 0.0;
+          entry.value['zone45Min'] = z?.z45 ?? 0.0;
+          entry.value['workoutsZonesImported'] = true;
+        }
       }
-    }
-    for (final entry in pendingDays.entries) {
-      _stopIfReset(guard.generation);
-      switch (await _buildAndWriteDay(
-        entry.key,
-        entry.value,
-        rawDays,
-        channel: 'zip',
-        guard: guard,
-      )) {
-        case _DayWrite.written:
-          days++;
-          onProgress?.call(days);
-        case _DayWrite.keptExisting:
-          skipped++;
-        case _DayWrite.unusable:
-          break;
+
+      for (final entry in pendingDays.entries) {
+        _stopIfReset(guard.generation);
+        switch (await _buildAndWriteDay(
+          entry.key,
+          entry.value,
+          rawDays,
+          channel: 'zip',
+          guard: guard,
+        )) {
+          case _DayWrite.written:
+            days++;
+            onProgress?.call(days);
+          case _DayWrite.keptExisting:
+            skipped++;
+          case _DayWrite.unusable:
+            break;
+        }
       }
-    }
-    // Unknown files (including WHOOP's journal) are skipped. Report a format
-    // error only when no file contains supported WHOOP columns.
-    if (recognisedFiles == 0) {
-      throw ImportFormatException(
-        csvPaths.isEmpty
-            ? 'No CSV files were found to import.'
-            : 'None of those files look like a WHOOP export. We match the '
-                  'English and French column names for recovery, sleep and '
-                  'workouts (e.g. "Recovery score %", "Activity name", '
-                  '"Sleep onset"). If your export uses another language, '
-                  're-download it with WHOOP set to English.'
-                  '${headersSeen.isEmpty ? '' : ' Columns found: ${headersSeen.first}.'}',
-      );
-    }
+
+      // Standalone `workouts.csv` (or workout dates not present in
+      // `physiological_cycles.csv` / `sleeps.csv`): sparsely merge HR zone
+      // totals into `ryme_whoop_ref` without creating day_result rows.
+      if (sawWorkoutsWithZones && zonesByDate.isNotEmpty) {
+        final extraDates = zonesByDate.keys
+            .where((d) => !pendingDays.containsKey(d))
+            .toList()
+          ..sort();
+        for (final date in extraDates) {
+          _stopIfReset(guard.generation);
+          final z = zonesByDate[date]!;
+          await _writeReferenceRow(
+            date,
+            {
+              'zone13Min': z.z13,
+              'zone45Min': z.z45,
+              'workoutsZonesImported': true,
+            },
+            channel: 'zip',
+            guard: guard,
+          );
+        }
+      }
+
+      if (journalSamples.isNotEmpty) {
+        journalDays = await _writeJournalSamples(
+          journalSamples,
+          cycleDateByStart: cycleDateByStart,
+          guard: guard,
+        );
+      }
+
+      // Unknown files are skipped. Report a format error only when no file
+      // contains supported WHOOP columns.
+      if (recognisedFiles == 0) {
+        throw ImportFormatException(
+          csvPaths.isEmpty
+              ? 'No CSV files were found to import.'
+              : 'None of those files look like a WHOOP export. We match the '
+                    'English and French column names for recovery, sleep, '
+                    'workouts and journal (e.g. "Recovery score %", '
+                    '"Activity name", "Sleep onset", "Question text"). If your '
+                    'export uses another language, re-download it with WHOOP '
+                    'set to English.'
+                    '${headersSeen.isEmpty ? '' : ' Columns found: ${headersSeen.first}.'}',
+        );
+      }
 
       return WhoopImportResult(
-          days, workouts, skipped, unrecognised, fileErrors);
+        days,
+        workouts,
+        skipped,
+        unrecognised,
+        fileErrors,
+        null,
+        journalDays,
+      );
     } catch (e) {
-      if (days > 0 || workouts > 0 || skipped > 0) {
+      if (days > 0 || workouts > 0 || skipped > 0 || journalDays > 0) {
         throw WhoopPartialImportException(
           e,
-          WhoopImportResult(days, workouts, skipped, unrecognised, fileErrors),
+          WhoopImportResult(
+            days,
+            workouts,
+            skipped,
+            unrecognised,
+            fileErrors,
+            null,
+            journalDays,
+          ),
         );
       }
       rethrow;
@@ -646,8 +954,187 @@ class WhoopImporter {
   }
 
   static void _stopIfReset(int gen) {
-    if (ResetGate.changedSince(gen)) {
+    if (ResetGate.active || ResetGate.changedSince(gen)) {
       throw StateError('The import was cancelled because app data was reset.');
+    }
+  }
+
+  static Future<void> _assertImportGuard(RymeWriteGuard guard) async {
+    _stopIfReset(guard.generation);
+    if (await LocalDb.storeIdentity() != guard.identity) {
+      throw StateError('The import was cancelled because app data changed.');
+    }
+  }
+
+  static bool _hasHrZoneCols(Map<String, int> col) =>
+      _hrZoneCols.any((aliases) => aliases.any(col.containsKey));
+
+  static int? _cycleMidTs(int? cycleStart, int? cycleEnd) => cycleStart == null
+      ? null
+      : cycleEnd != null && cycleEnd > cycleStart
+          ? (cycleStart + cycleEnd) ~/ 2
+          : cycleStart + 12 * 3600;
+
+  static String _dateForTs(int epochSec, String zone) {
+    final off = zoneOffset(zone);
+    return off == null ? localDateLabel(epochSec) : _wallDateLabel(epochSec, off);
+  }
+
+  static String _resolveWorkoutZoneDate(
+    _WorkoutZoneSample sample,
+    Map<int, String> cycleDateByStart,
+  ) {
+    final cycleStart = sample.cycleStart;
+    if (cycleStart != null) {
+      final mapped = cycleDateByStart[cycleStart];
+      if (mapped != null) return mapped;
+      final mid = _cycleMidTs(cycleStart, sample.cycleEnd);
+      if (mid != null) return _dateForTs(mid, sample.zone);
+    }
+    return _dateForTs(sample.workoutStart, sample.zone);
+  }
+
+  static _WorkoutZoneSample? _extractWorkoutZoneSample(_Row row) {
+    final zone = row.get(_zoneCols);
+    final start =
+        parseExportTs(row.get(['workout start time', 'start time']), zone: zone);
+    if (start == null) return null;
+    final durationMin =
+        double.tryParse(row.get(['duration (min)', 'duration (minutes)']));
+    if (durationMin == null || !durationMin.isFinite || durationMin <= 0) {
+      return null;
+    }
+    double? pct(List<String> names) {
+      final v = double.tryParse(row.get(names));
+      return v != null && v.isFinite && v >= 0 && v <= 100 ? v : null;
+    }
+
+    final z1 = pct(_hrZoneCols[0]);
+    final z2 = pct(_hrZoneCols[1]);
+    final z3 = pct(_hrZoneCols[2]);
+    final z4 = pct(_hrZoneCols[3]);
+    final z5 = pct(_hrZoneCols[4]);
+    if (z1 == null && z2 == null && z3 == null && z4 == null && z5 == null) {
+      return null;
+    }
+    final z13 =
+        durationMin * ((z1 ?? 0.0) + (z2 ?? 0.0) + (z3 ?? 0.0)) / 100.0;
+    final z45 = durationMin * ((z4 ?? 0.0) + (z5 ?? 0.0)) / 100.0;
+    final cycleStart = parseExportTs(row.get(['cycle start time']), zone: zone);
+    final cycleEnd = parseExportTs(row.get(['cycle end time']), zone: zone);
+    return (
+      cycleStart: cycleStart,
+      cycleEnd: cycleEnd,
+      workoutStart: start,
+      zone: zone,
+      z13: z13,
+      z45: z45,
+    );
+  }
+
+  static _JournalRowSample? _extractJournalSample(_Row row) {
+    final zone = row.get(_zoneCols);
+    final cycleStart = parseExportTs(row.get(['cycle start time']), zone: zone);
+    if (cycleStart == null) return null;
+    final cycleEnd = parseExportTs(row.get(['cycle end time']), zone: zone);
+    final answered = const {'true', 'yes', '1', 'vrai', 'oui'}
+        .contains(row.get(['answered yes']).toLowerCase());
+    final tag = normalizeJournalTag(row.get(['question text']));
+    final note = row.get(['notes', 'note']);
+    return (
+      cycleStart: cycleStart,
+      cycleEnd: cycleEnd,
+      zone: zone,
+      tag: tag,
+      answered: answered,
+      note: note,
+    );
+  }
+
+  static Future<int> _writeJournalSamples(
+    List<_JournalRowSample> samples, {
+    required Map<int, String> cycleDateByStart,
+    required RymeWriteGuard guard,
+  }) async {
+    final byDate = <String, ({Set<String> tags, List<String> notes})>{};
+    for (final s in samples) {
+      final mapped = cycleDateByStart[s.cycleStart];
+      final nightDay = mapped ??
+          _dateForTs(_cycleMidTs(s.cycleStart, s.cycleEnd)!, s.zone);
+      // WHOOP journals are asked the morning AFTER the night/behaviour and
+      // attached to that morning's cycle. Lag-1 evening behaviours (alcohol,
+      // caffeine, late meal, sauna, cold plunge, screens late) must be filed on
+      // `journalTagDayForNight(nightDay, tag)` (the evening before) so
+      // `openstrap_analytics.journalCorrelations` pairs them back with
+      // `nightDay`'s Recovery/HRV/RHR/Efficiency rather than the night after.
+      final targetDay = s.tag != null
+          ? (ana.journalTagDayForNight(nightDay, s.tag!) ?? nightDay)
+          : nightDay;
+      final bucket = byDate.putIfAbsent(
+        targetDay,
+        () => (tags: <String>{}, notes: <String>[]),
+      );
+      if (s.answered && s.tag != null) bucket.tags.add(s.tag!);
+      if (s.note.isNotEmpty && !bucket.notes.contains(s.note)) {
+        bucket.notes.add(s.note);
+      }
+    }
+    if (byDate.isEmpty) return 0;
+
+    final sortedDates = byDate.keys.toList()..sort();
+    await _assertImportGuard(guard);
+    final existingRows =
+        await LocalDb.journalRows(sinceDaysEpoch: sortedDates.first);
+    final existingByDate = <String, Map<String, dynamic>>{
+      for (final r in existingRows)
+        if (r['date'] is String) r['date'] as String: r,
+    };
+
+    var written = 0;
+    for (final date in sortedDates) {
+      await _assertImportGuard(guard);
+      final incoming = byDate[date]!;
+      final existing = existingByDate[date];
+
+      final existingTags = _decodeJournalTags(existing?['tags_json']);
+      final mergedSet = <String>{...existingTags};
+      final sortedIncoming = incoming.tags.toList()..sort();
+      for (final tag in sortedIncoming) {
+        if (mergedSet.length >= kMaxTagsPerDay) break;
+        mergedSet.add(tag);
+      }
+      final mergedTags = mergedSet.toList()..sort();
+      final cappedTags = mergedTags.length > kMaxTagsPerDay
+          ? mergedTags.sublist(0, kMaxTagsPerDay)
+          : mergedTags;
+
+      final existingNote = existing?['note'] is String
+          ? existing!['note'] as String
+          : '';
+      var importedNote = incoming.notes.join('\n');
+      if (importedNote.length > kMaxNoteChars) {
+        importedNote = importedNote.substring(0, kMaxNoteChars);
+      }
+      final mergedNote =
+          existingNote.trim().isNotEmpty ? existingNote : importedNote;
+
+      await LocalDb.putJournal(date, jsonEncode(cappedTags), mergedNote);
+      written++;
+    }
+    return written;
+  }
+
+  static List<String> _decodeJournalTags(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return [
+        for (final item in decoded)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      ];
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -679,18 +1166,13 @@ class WhoopImporter {
     final cycleStart =
         parseExportTs(get(['cycle start time', 'sleep onset']), zone: zone);
     final cycleEnd = parseExportTs(get(['cycle end time']), zone: zone);
-    final cycleMid = cycleStart == null
-        ? null
-        : cycleEnd != null && cycleEnd > cycleStart
-            ? (cycleStart + cycleEnd) ~/ 2
-            : cycleStart + 12 * 3600;
+    final cycleMid = _cycleMidTs(cycleStart, cycleEnd);
     final anchor = wakeTs ?? cycleMid;
     if (anchor == null) return null;
     // File the day under the date the user lived it in the export's own zone,
     // not under whatever zone the phone is in at import time: a night slept in
     // Paris and imported in Los Angeles still belongs to the Paris morning.
-    final off = zoneOffset(zone);
-    final date = off == null ? localDateLabel(anchor) : _wallDateLabel(anchor, off);
+    final date = _dateForTs(anchor, zone);
 
     num? n(List<String> names) {
       final v = double.tryParse(get(names));
@@ -756,6 +1238,9 @@ class WhoopImporter {
     'debtNeedMin',
     'napCreditMin',
     'sleepNeeded',
+    'zone13Min',
+    'zone45Min',
+    'workoutsZonesImported',
   };
 
   /// Pure, isolate-safe extraction of importer-unit reference fields from a
@@ -867,7 +1352,11 @@ class WhoopImporter {
       if (!_referenceKeys.contains(e.key)) continue;
       final v = e.value;
       if (v == null) continue;
-      if (v is num) {
+      if (e.key == 'workoutsZonesImported') {
+        if (v is bool) out[e.key] = v;
+      } else if (e.key == 'zone13Min' || e.key == 'zone45Min') {
+        if (v is num && v.isFinite && v >= 0) out[e.key] = v.toDouble();
+      } else if (v is num) {
         if (!v.isFinite) continue;
         out[e.key] = v;
       } else if (e.key == 'sleepNeeded' && v is Map) {
@@ -1592,6 +2081,8 @@ class WhoopImporter {
     }
 
     final mappedWorkouts = <WhoopWorkoutRecord>[];
+    final apiZonesByDate = <String, ({double z13, double z45})>{};
+    var sawApiWorkoutZones = false;
     for (final w in workoutsById.values) {
       if (w['score_state'] != 'SCORED') continue;
       final start = _parseIsoSec(w['start']);
@@ -1610,6 +2101,37 @@ class WhoopImporter {
         if (st != null && st <= 21) strain = st;
         final mh = _finitePos(score['max_heart_rate']);
         if (mh != null) maxHr = mh.round();
+
+        final rawZones = score['zone_durations'] ?? score['zone_duration'];
+        if (rawZones is Map) {
+          final z0 = _milliToMinNonNeg(rawZones['zone_zero_milli']);
+          final z1 = _milliToMinNonNeg(rawZones['zone_one_milli']);
+          final z2 = _milliToMinNonNeg(rawZones['zone_two_milli']);
+          final z3 = _milliToMinNonNeg(rawZones['zone_three_milli']);
+          final z4 = _milliToMinNonNeg(rawZones['zone_four_milli']);
+          final z5 = _milliToMinNonNeg(rawZones['zone_five_milli']);
+          if (z0 != null ||
+              z1 != null ||
+              z2 != null ||
+              z3 != null ||
+              z4 != null ||
+              z5 != null) {
+            final tz = w['timezone_offset'];
+            final off = tz is String ? zoneOffset(tz) : null;
+            if (off != null) {
+              sawApiWorkoutZones = true;
+              final wDate = _wallDateLabel(start, off);
+              final prev = apiZonesByDate[wDate];
+              apiZonesByDate[wDate] = (
+                z13: (prev?.z13 ?? 0.0) +
+                    (z1 ?? 0.0) +
+                    (z2 ?? 0.0) +
+                    (z3 ?? 0.0),
+                z45: (prev?.z45 ?? 0.0) + (z4 ?? 0.0) + (z5 ?? 0.0),
+              );
+            }
+          }
+        }
       }
       mappedWorkouts.add((
         start: start,
@@ -1621,6 +2143,25 @@ class WhoopImporter {
       ));
     }
     mappedWorkouts.sort((a, b) => a.start.compareTo(b.start));
+
+    if (sawApiWorkoutZones) {
+      for (final entry in days.entries) {
+        final z = apiZonesByDate[entry.key];
+        entry.value['zone13Min'] = z?.z13 ?? 0.0;
+        entry.value['zone45Min'] = z?.z45 ?? 0.0;
+        entry.value['workoutsZonesImported'] = true;
+      }
+      for (final entry in apiZonesByDate.entries) {
+        days.putIfAbsent(
+          entry.key,
+          () => {
+            'zone13Min': entry.value.z13,
+            'zone45Min': entry.value.z45,
+            'workoutsZonesImported': true,
+          },
+        );
+      }
+    }
 
     return (
       days: days,
@@ -1636,6 +2177,7 @@ class WhoopImporter {
   static _Kind _classify(Map<String, int> col) {
     bool has(String k) => col.containsKey(k);
     if (has('activity name') || has('workout start time')) return _Kind.workout;
+    if (has('question text') && has('answered yes')) return _Kind.journal;
     if (has('recovery score %') ||
         has('asleep duration (min)') ||
         has('day strain') ||
@@ -1768,7 +2310,25 @@ class WhoopImporter {
   }
 }
 
-enum _Kind { day, workout, unknown }
+enum _Kind { day, workout, journal, unknown }
+
+typedef _WorkoutZoneSample = ({
+  int? cycleStart,
+  int? cycleEnd,
+  int workoutStart,
+  String zone,
+  double z13,
+  double z45,
+});
+
+typedef _JournalRowSample = ({
+  int cycleStart,
+  int? cycleEnd,
+  String zone,
+  String? tag,
+  bool answered,
+  String note,
+});
 
 /// Outcome of one day row: written, deliberately kept (a real derived day
 /// already exists for that date), or unusable (no parseable anchor timestamp).

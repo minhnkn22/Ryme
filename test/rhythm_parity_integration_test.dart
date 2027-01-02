@@ -1470,30 +1470,31 @@ void main() {
       final state = await t.runAsync(() async {
         final state = AppState.forTesting();
         state.repo = LocalRepositoryImpl(getProfileMap: () => const {});
-        Widget home(String today, {HomeData? data}) => MultiProvider(
-          providers: [
-            ChangeNotifierProvider<AppState>.value(value: state),
-            ChangeNotifierProvider<UnitsController>(
-              create: (_) => UnitsController.seed(UnitSystem.metric),
-            ),
-            ChangeNotifierProvider<ThemeController>(
-              create: (_) =>
-                  ThemeController.seed(AppThemeChoice.dark, Brightness.dark),
-            ),
-          ],
-          child: _app(
-            Scaffold(
-              body: RhythmHome(
-                data: data ?? _home(day: today),
-                day: today,
-                days: [today],
-                goDay: (_) {},
-                notices: const [],
-                loading: false,
+        Widget home(String today, {HomeData? data, List<String>? days}) =>
+            MultiProvider(
+              providers: [
+                ChangeNotifierProvider<AppState>.value(value: state),
+                ChangeNotifierProvider<UnitsController>(
+                  create: (_) => UnitsController.seed(UnitSystem.metric),
+                ),
+                ChangeNotifierProvider<ThemeController>(
+                  create: (_) =>
+                      ThemeController.seed(AppThemeChoice.dark, Brightness.dark),
+                ),
+              ],
+              child: _app(
+                Scaffold(
+                  body: RhythmHome(
+                    data: data ?? _home(day: today),
+                    day: today,
+                    days: days ?? [today],
+                    goDay: (_) {},
+                    notices: const [],
+                    loading: false,
+                  ),
+                ),
               ),
-            ),
-          ),
-        );
+            );
         Future<void> settle() async {
           for (int i = 0; i < 20; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 30));
@@ -1503,24 +1504,60 @@ void main() {
 
         // Today, with no WHOOP history: nothing can stand in yet.
         final today = todayLabel();
-        // A night still in progress hides the score, and an established
-        // baseline has no wait to skip: neither is offered the shortcut.
-        for (final other in [
-          HomeData(
-            dayId: today,
-            recoveryState: 'night_in_progress',
-            readiness: const Metric(value: 70),
+        final establishedDays = [
+          for (var i = 14; i >= 0; i--) dayLabelBefore(today, i)!,
+        ];
+        expect(establishedDays.length, greaterThan(ana.readinessCompositeMinBaseline));
+
+        // A night still in progress hides the score, an unstable-baseline
+        // saturation refusal already passed 14 nights, and an established user
+        // (> 14 stored days, needMoreNights == null) has no wait to skip:
+        // none of them is offered the shortcut.
+        for (final (other, days) in [
+          (
+            HomeData(
+              dayId: today,
+              recoveryState: 'night_in_progress',
+              readiness: const Metric(value: 70),
+            ),
+            [today],
           ),
-          HomeData(
-            dayId: today,
-            readiness: const Metric(note: 'unstable_baseline:z=7,cap=5'),
+          (
+            HomeData(
+              dayId: today,
+              readiness: const Metric(note: 'unstable_baseline:z=7,cap=5'),
+            ),
+            [today],
+          ),
+          (
+            HomeData(
+              dayId: today,
+              readiness: const Metric(),
+            ),
+            establishedDays,
           ),
         ]) {
-          await t.pumpWidget(home(today, data: other));
+          await t.pumpWidget(home(today, data: other, days: days));
           await settle();
           expect(t.widget<Dashboard>(find.byType(Dashboard)).connect, isNull);
           expect(find.text(ParityCopy.skipCalibrationTitle), findsNothing);
         }
+
+        // Missed-sleep morning for an uncalibrated user (needMoreNights == null,
+        // days.length <= 14) MUST still offer the calibration shortcut!
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(
+          home(
+            today,
+            data: HomeData(dayId: today, readiness: const Metric()),
+            days: [today],
+          ),
+        );
+        await settle();
+        expect(t.widget<Dashboard>(find.byType(Dashboard)).connect, isNotNull);
+        expect(find.text(ParityCopy.skipCalibrationTitle), findsOneWidget);
+        expect(find.text(ParityCopy.skipCalibrationAction), findsOneWidget);
+
         await t.pumpWidget(const SizedBox());
         await t.pumpWidget(home(today));
         await settle();

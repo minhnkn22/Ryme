@@ -1,10 +1,27 @@
-// Pure presentation model for Journal Impact cards.
+// Pure presentation model for Journal Impact cards, plus a strictly WHOOP-only
+// BH-corrected fallback when native measured insights are still empty.
 //
 // Reads the exact map returned by `LocalRepository.getJournalInsights`
 // (`insights` + `numeric_insights`) without recalculating any statistics,
-// altering selection, or inventing confidence tiers.
+// altering selection, or inventing confidence tiers. When native insights are
+// empty, falls back to running pinned `openstrap_analytics`
+// `journalCorrelations` off the UI isolate strictly over `ryme_whoop_ref`
+// outcomes (never mixing WHOOP and native days).
 
+import 'dart:convert';
+import 'dart:isolate';
+
+import 'package:openstrap_analytics/onehz.dart' as ana;
+
+import '../data/day_label.dart' show dayLabelBefore, todayLabel;
+import '../data/db.dart' show LocalDb;
 import 'sleep_journal_copy.dart';
+
+/// Trailing calendar-day window for the WHOOP-only journal insights fallback.
+const int kWhoopJournalWindowDays = 365;
+
+/// Minimum distinct journaled dates before correlating behaviours.
+const int _kMinJournalDates = 4;
 
 typedef ImpactLine = ({
   String outcome,
@@ -37,14 +54,237 @@ final class JournalImpactFailed extends JournalImpactState {
 }
 
 /// Runs [read] and separates an empty result from a read error.
+///
+/// Native measured insights always take precedence. When [read] succeeds with
+/// zero cards and [whoopFallback] is true, falls back to running pinned
+/// `openstrap_analytics` `journalCorrelations` off the UI isolate strictly over
+/// `ryme_whoop_ref` outcomes from the trailing 365 days (never mixing native
+/// and WHOOP days), transparently tagged with [fromWhoopHistory].
 Future<JournalImpactState> loadJournalImpact(
-  Future<Map<String, dynamic>> Function() read,
-) async {
+  Future<Map<String, dynamic>> Function() read, {
+  bool whoopFallback = true,
+  String? today,
+}) async {
   try {
     final raw = await read();
-    return JournalImpactLoaded(impactCards(raw));
+    final native = impactCards(raw);
+    if (native.isNotEmpty || !whoopFallback) {
+      return JournalImpactLoaded(native);
+    }
+    final whoop = await _loadWhoopJournalImpact(today: today);
+    return JournalImpactLoaded(whoop);
   } catch (_) {
     return const JournalImpactFailed();
+  }
+}
+
+Future<List<ImpactCard>> _loadWhoopJournalImpact({String? today}) async {
+  final anchor = today ?? todayLabel();
+  final since = dayLabelBefore(anchor, kWhoopJournalWindowDays);
+  if (since == null || dayLabelBefore(anchor, 0) != anchor) return const [];
+  final journalSince =
+      dayLabelBefore(anchor, kWhoopJournalWindowDays + 1) ?? since;
+
+  final journal = await LocalDb.journalRows(sinceDaysEpoch: journalSince);
+  if (journal.isEmpty) return const [];
+
+  final journalDates = <String>{
+    for (final j in journal)
+      if (j['date'] case final String d when d.isNotEmpty) d,
+  };
+  if (journalDates.length < _kMinJournalDates) return const [];
+
+  final refRows = await LocalDb.rymeWhoopRef(from: since);
+  if (refRows.isEmpty) return const [];
+
+  // Copy to plain sendable records before crossing into Isolate.run.
+  final plainJournal = <({String date, String tagsJson})>[
+    for (final j in journal)
+      if (j['date'] case final String d when d.isNotEmpty)
+        (date: d, tagsJson: (j['tags_json'] as String?) ?? ''),
+  ];
+  final plainRefs = <({String date, String json})>[
+    for (final r in refRows)
+      if (r['date'] case final String d when d.isNotEmpty)
+        if (r['json'] case final String raw when raw.isNotEmpty)
+          (date: d, json: raw),
+  ];
+  if (plainRefs.isEmpty) return const [];
+
+  final whoopRaw = await Isolate.run(
+    () => _computeWhoopJournalInsights(plainJournal, plainRefs),
+  );
+  final cards = impactCards(whoopRaw);
+  if (cards.isEmpty) return const [];
+  return _withSourceDisclosure(cards, fromWhoopHistory);
+}
+
+const _whoopOutcomeDefs = <({
+  String key,
+  String refKey,
+  String label,
+  bool higherBetter,
+  String unit,
+})>[
+  (
+    key: 'readiness',
+    refKey: 'recovery',
+    label: 'Recovery',
+    higherBetter: true,
+    unit: '',
+  ),
+  (
+    key: 'rmssd',
+    refKey: 'rmssd',
+    label: 'HRV',
+    higherBetter: true,
+    unit: 'ms',
+  ),
+  (
+    key: 'rhr',
+    refKey: 'rhr',
+    label: 'Resting HR',
+    higherBetter: false,
+    unit: 'bpm',
+  ),
+  (
+    key: 'efficiency',
+    refKey: 'effPct',
+    label: 'Sleep efficiency',
+    higherBetter: true,
+    unit: '%',
+  ),
+];
+
+/// Pure, isolate-safe BH-corrected tag correlation over strictly WHOOP-only
+/// outcomes from `ryme_whoop_ref`. Mirrors `LocalRepositoryImpl.getJournalInsights`
+/// including next-day padding (`shiftDayLabel(d, 1)`) for lag-1 evening habits.
+Map<String, dynamic> _computeWhoopJournalInsights(
+  List<({String date, String tagsJson})> journal,
+  List<({String date, String json})> refs,
+) {
+  final tagsByDate = <String, Set<String>>{};
+  for (final j in journal) {
+    final tags = (tagsByDate[j.date] ??= <String>{});
+    tags.addAll(_decodeTagList(j.tagsJson));
+  }
+  final journalDates = tagsByDate.keys;
+  if (journalDates.length < _kMinJournalDates) {
+    return const {'insights': [], 'numeric_insights': []};
+  }
+
+  final maps = <String, Map<String, double>>{
+    for (final od in _whoopOutcomeDefs) od.key: <String, double>{},
+  };
+  for (final r in refs) {
+    final decoded = _decodeJsonMap(r.json);
+    if (decoded == null) continue;
+    for (final od in _whoopOutcomeDefs) {
+      final v = _finiteNum(decoded[od.refKey]);
+      if (v != null) {
+        maps[od.key]![r.date] = v;
+      }
+    }
+  }
+
+  // Include each journal day's next day so lag-1 evening habits (alcohol, late
+  // meal, etc.) pair with the following morning's Recovery without turning
+  // unjournaled padding dates into untagged rows.
+  final dates = <String>{
+    ...journalDates,
+    for (final d in journalDates) ?ana.shiftDayLabel(d, 1),
+  }.toList()
+    ..sort();
+
+  final jdays = <ana.JournalDay>[
+    for (final d in journalDates) ana.JournalDay(d, tagsByDate[d] ?? const {}),
+  ];
+  final outcomes = <String, List<double?>>{
+    for (final od in _whoopOutcomeDefs)
+      od.key: [for (final d in dates) maps[od.key]![d]],
+  };
+
+  final corr = ana.journalCorrelations(
+    journal: jdays,
+    dates: dates,
+    outcomes: outcomes,
+  );
+
+  final unitOf = {for (final od in _whoopOutcomeDefs) od.key: od.unit};
+  final betterOf = {
+    for (final od in _whoopOutcomeDefs) od.key: od.higherBetter,
+  };
+  final labelOf = {for (final od in _whoopOutcomeDefs) od.key: od.label};
+
+  final insights = <Map<String, dynamic>>[];
+  for (final tc in corr) {
+    for (final e in tc.effects) {
+      if (e.insufficient || !e.meaningful || e.pctChange == null) continue;
+      final higherOnTag = e.higherSide == 'tagged';
+      final betterWhenHigher = betterOf[e.outcome] ?? true;
+      final helped = higherOnTag == betterWhenHigher;
+      insights.add({
+        'tag': tc.tag,
+        'outcome': e.outcome,
+        'outcome_label': labelOf[e.outcome],
+        'delta': e.delta,
+        'delta_pct': e.pctChange,
+        'unit': unitOf[e.outcome],
+        'helped': helped,
+        'n_with': e.nTagged,
+        'n_without': e.nUntagged,
+        if (e.q != null && e.q!.isFinite) 'q': e.q,
+      });
+    }
+  }
+  insights.sort(
+    (a, b) => (b['delta_pct'] as double).abs().compareTo(
+      (a['delta_pct'] as double).abs(),
+    ),
+  );
+  return <String, dynamic>{
+    'insights': insights,
+    'numeric_insights': const <Map<String, dynamic>>[],
+  };
+}
+
+List<ImpactCard> _withSourceDisclosure(List<ImpactCard> cards, String note) => [
+  for (final card in cards)
+    (
+      behaviour: card.behaviour,
+      dose: card.dose,
+      lines: List<ImpactLine>.unmodifiable([
+        for (final line in card.lines)
+          (
+            outcome: line.outcome,
+            figure: line.figure,
+            helped: line.helped,
+            evidence: line.evidence == null
+                ? note
+                : '${line.evidence} · $note',
+            confidence: line.confidence,
+          ),
+      ]),
+    ),
+];
+
+List<String> _decodeTagList(String raw) {
+  if (raw.isEmpty) return const [];
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+    return [for (final item in decoded) item.toString()];
+  } catch (_) {
+    return const [];
+  }
+}
+
+Map<String, dynamic>? _decodeJsonMap(String raw) {
+  try {
+    final decoded = jsonDecode(raw);
+    return decoded is Map ? decoded.cast<String, dynamic>() : null;
+  } catch (_) {
+    return null;
   }
 }
 

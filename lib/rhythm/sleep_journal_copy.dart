@@ -107,6 +107,7 @@ const String evidenceDisclaimer =
     'Association across your own measured days — never proof of cause.';
 const String measuredOnlyNote =
     'Calculated from measured days only; imported vendor scores are excluded.';
+const String fromWhoopHistory = 'From imported WHOOP history';
 const String caffeineTimingCaveat =
     'Counts only your last caffeine of the day, so multiple drinks look the '
     'same by timing. A stressful day can bring both late caffeine and poor '
@@ -201,6 +202,7 @@ const List<String> allSleepJournalCopyStrings = <String>[
   evidenceSheetTitle,
   evidenceDisclaimer,
   measuredOnlyNote,
+  fromWhoopHistory,
   caffeineTimingCaveat,
   impactEmptyTitle,
   impactEmptyBody,

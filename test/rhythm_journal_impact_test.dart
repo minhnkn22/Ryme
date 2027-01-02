@@ -1,6 +1,16 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openstrap_edge/compute/derivation_engine.dart'
+    show kAlgoVersion;
+import 'package:openstrap_edge/data/day_label.dart' show dayLabelBefore;
+import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/rhythm/journal_impact.dart';
 import 'package:openstrap_edge/rhythm/sleep_journal_copy.dart';
+import 'package:openstrap_edge/sync/reset_gate.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 final _jargon = RegExp(
   r'\b(Readiness|readiness|RMSSD|SDNN|TRIMP|baselines?|Baselines?|'
@@ -337,6 +347,7 @@ void main() {
 
     final emptyState = await loadJournalImpact(
       () async => const {'insights': [], 'numeric_insights': []},
+      whoopFallback: false,
     );
     expect(emptyState, isA<JournalImpactLoaded>());
     expect((emptyState as JournalImpactLoaded).isEmpty, isTrue);
@@ -345,5 +356,253 @@ void main() {
       () async => throw StateError('sqlite busy'),
     );
     expect(failedState, isA<JournalImpactFailed>());
+  });
+
+  group('WHOOP-only journal insights fallback', () {
+    const anchorDay = '2026-04-15';
+    late Directory tmpDir;
+
+    setUpAll(() {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    });
+
+    setUp(() async {
+      ResetGate.resetForTest();
+      tmpDir = Directory.systemTemp.createTempSync('rhythm_journal_impact_');
+      await LocalDb.close();
+      LocalDb.dbName = p.join(tmpDir.path, 'journal_impact_test.db');
+      await LocalDb.instance;
+    });
+
+    tearDown(() async {
+      ResetGate.resetForTest();
+      await LocalDb.close();
+      try {
+        if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    Future<void> seedWhoopAlcoholPattern({int totalDays = 24}) async {
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      final refRows = <Map<String, Object?>>[];
+      // Even-indexed journal days carry lag-1 'alcohol' -> next morning (d+1)
+      // shows markedly lower Recovery, lower HRV, higher RHR, lower efficiency.
+      for (var i = 1; i <= totalDays; i++) {
+        final evening = dayLabelBefore(anchorDay, totalDays - i + 1)!;
+        final morning = dayLabelBefore(anchorDay, totalDays - i)!;
+        final drank = i.isEven;
+        await LocalDb.putJournal(
+          evening,
+          jsonEncode(drank ? const ['alcohol'] : const <String>[]),
+          '',
+        );
+        refRows.add({
+          'date': morning,
+          'json': jsonEncode({
+            'recovery': drank ? 38.0 + (i % 4) : 82.0 + (i % 4),
+            'rmssd': drank ? 42.0 + (i % 3) : 78.0 + (i % 3),
+            'rhr': drank ? 64.0 + (i % 2) : 52.0 + (i % 2),
+            'effPct': drank ? 80.0 + (i % 2) : 94.0 + (i % 2),
+          }),
+          'channel': 'zip',
+          'updated_at': 1700000000000,
+        });
+      }
+      await LocalDb.putRymeWhoopRef(refRows, guard: guard);
+    }
+
+    test('computes BH-corrected lag-1 WHOOP insights when native insights are empty', () async {
+      await seedWhoopAlcoholPattern();
+
+      final state = await loadJournalImpact(
+        () async => const {'insights': [], 'numeric_insights': []},
+        today: anchorDay,
+      );
+      expect(state, isA<JournalImpactLoaded>());
+      final cards = (state as JournalImpactLoaded).cards;
+      expect(cards, isNotEmpty);
+
+      final alcohol = cards.singleWhere((c) => c.behaviour == 'Alcohol');
+      expect(alcohol.dose, isFalse);
+      final recovery = alcohol.lines.singleWhere((l) => l.outcome == 'Recovery');
+      expect(recovery.helped, isFalse);
+      expect(recovery.figure.startsWith('-'), isTrue);
+      expect(recovery.evidence, contains(fromWhoopHistory));
+      expect(recovery.confidence, isNotNull);
+
+      final rhr = alcohol.lines.singleWhere((l) => l.outcome == 'Resting HR');
+      expect(rhr.helped, isFalse);
+      expect(rhr.figure.startsWith('+'), isTrue);
+      expect(rhr.evidence, contains(fromWhoopHistory));
+
+      // Every generated string and the new copy constant must stay jargon-free.
+      expect(allSleepJournalCopyStrings, contains(fromWhoopHistory));
+      expect(_jargon.hasMatch(fromWhoopHistory), isFalse);
+      for (final card in cards) {
+        expect(_jargon.hasMatch(card.behaviour), isFalse);
+        for (final line in card.lines) {
+          expect(_jargon.hasMatch(line.outcome), isFalse);
+          expect(_jargon.hasMatch(line.figure), isFalse);
+          if (line.evidence != null) {
+            expect(_jargon.hasMatch(line.evidence!), isFalse);
+          }
+          if (line.confidence != null) {
+            expect(_jargon.hasMatch(line.confidence!), isFalse);
+          }
+        }
+      }
+    });
+
+    test('native insights ALWAYS win when present, even with WHOOP history on disk', () async {
+      await seedWhoopAlcoholPattern();
+
+      final state = await loadJournalImpact(
+        () async => const {
+          'insights': [
+            {
+              'tag': 'magnesium',
+              'outcome': 'readiness',
+              'outcome_label': 'Recovery',
+              'delta': 5.0,
+              'delta_pct': 9.0,
+              'unit': '',
+              'helped': true,
+              'n_with': 6,
+              'n_without': 18,
+            },
+          ],
+          'numeric_insights': [],
+        },
+        today: anchorDay,
+      );
+      expect(state, isA<JournalImpactLoaded>());
+      final cards = (state as JournalImpactLoaded).cards;
+      expect(cards, hasLength(1));
+      expect(cards.single.behaviour, 'Magnesium');
+      expect(cards.single.lines.single.evidence, isNot(contains(fromWhoopHistory)));
+    });
+
+    test('never mixes native metric_series values into WHOOP-only fallback correlations', () async {
+      // Populate 24 journal days + 24 NATIVE metric_series days with a huge
+      // alcohol effect, and ZERO ryme_whoop_ref rows -> fallback must stay empty!
+      for (var i = 1; i <= 24; i++) {
+        final evening = dayLabelBefore(anchorDay, 24 - i + 1)!;
+        final morning = dayLabelBefore(anchorDay, 24 - i)!;
+        final drank = i.isEven;
+        await LocalDb.putJournal(
+          evening,
+          jsonEncode(drank ? const ['alcohol'] : const <String>[]),
+          '',
+        );
+        await LocalDb.putDayResult(
+          dayId: morning,
+          algoVersion: kAlgoVersion,
+          payloadJson: jsonEncode({'date': morning, 'scalars': {'readiness': drank ? 30.0 : 85.0}}),
+          windowJson: '{}',
+          finalized: true,
+          rhr: drank ? 65.0 : 50.0,
+          readiness: drank ? 30.0 : 85.0,
+          source: 'band',
+          deviceFamily: 'gen4',
+          coverageDevices: '',
+          series: {
+            'readiness': drank ? 30.0 : 85.0,
+            'rmssd': drank ? 35.0 : 80.0,
+            'rhr': drank ? 65.0 : 50.0,
+            'efficiency': drank ? 78.0 : 95.0,
+          },
+        );
+      }
+
+      final emptyWhenNoWhoopRef = await loadJournalImpact(
+        () async => const {'insights': [], 'numeric_insights': []},
+        today: anchorDay,
+      );
+      expect(emptyWhenNoWhoopRef, isA<JournalImpactLoaded>());
+      expect((emptyWhenNoWhoopRef as JournalImpactLoaded).isEmpty, isTrue);
+
+      // Even if 10 WHOOP ref rows carry flat outcomes (no effect) while 14 other
+      // days carry huge native metric_series swings, native rows must NOT leak
+      // into the WHOOP correlation.
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      await LocalDb.putRymeWhoopRef(
+        [
+          for (var i = 1; i <= 10; i++)
+            {
+              'date': dayLabelBefore(anchorDay, 24 - i)!,
+              'json': jsonEncode({
+                'recovery': 70.0,
+                'rmssd': 60.0,
+                'rhr': 56.0,
+                'effPct': 90.0,
+              }),
+              'channel': 'zip',
+              'updated_at': 1700000000000,
+            },
+        ],
+        guard: guard,
+      );
+      final stillEmpty = await loadJournalImpact(
+        () async => const {'insights': [], 'numeric_insights': []},
+        today: anchorDay,
+      );
+      expect(stillEmpty, isA<JournalImpactLoaded>());
+      expect((stillEmpty as JournalImpactLoaded).isEmpty, isTrue);
+    });
+
+    test('returns empty state when fewer than 4 journal days exist', () async {
+      final guard = (
+        generation: ResetGate.generation,
+        identity: await LocalDb.storeIdentity(),
+      );
+      for (var i = 1; i <= 3; i++) {
+        final evening = dayLabelBefore(anchorDay, 4 - i)!;
+        await LocalDb.putJournal(
+          evening,
+          jsonEncode(i.isEven ? const ['alcohol'] : const <String>[]),
+          '',
+        );
+      }
+      await LocalDb.putRymeWhoopRef(
+        [
+          for (var i = 0; i < 20; i++)
+            {
+              'date': dayLabelBefore(anchorDay, i)!,
+              'json': jsonEncode({
+                'recovery': i.isEven ? 40.0 : 85.0,
+                'rmssd': i.isEven ? 40.0 : 80.0,
+                'rhr': i.isEven ? 64.0 : 52.0,
+                'effPct': i.isEven ? 80.0 : 94.0,
+              }),
+              'channel': 'zip',
+              'updated_at': 1700000000000,
+            },
+        ],
+        guard: guard,
+      );
+
+      final state = await loadJournalImpact(
+        () async => const {'insights': [], 'numeric_insights': []},
+        today: anchorDay,
+      );
+      expect(state, isA<JournalImpactLoaded>());
+      expect((state as JournalImpactLoaded).isEmpty, isTrue);
+    });
+
+    test('read failure still returns JournalImpactFailed even with WHOOP fallback enabled', () async {
+      await seedWhoopAlcoholPattern();
+      final failed = await loadJournalImpact(
+        () async => throw StateError('db locked'),
+        today: anchorDay,
+      );
+      expect(failed, isA<JournalImpactFailed>());
+    });
   });
 }

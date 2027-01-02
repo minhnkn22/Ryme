@@ -27,6 +27,7 @@ dart analyze \
   test/ryme_store_test.dart \
   test/whoop_api_test.dart \
   test/whoop_api_import_test.dart \
+  test/whoop_import_journal_zones_test.dart \
   test/oauth_loopback_port_test.dart \
   test/readiness_baseline_pollution_test.dart \
   test/band_firmware_display_test.dart
@@ -36,6 +37,7 @@ flutter --no-version-check test --no-pub -j 3 --reporter expanded \
   test/ryme_store_test.dart \
   test/whoop_api_test.dart \
   test/whoop_api_import_test.dart \
+  test/whoop_import_journal_zones_test.dart \
   test/oauth_loopback_port_test.dart \
   test/readiness_baseline_pollution_test.dart \
   test/gen5_decoded_onehz_persistence_test.dart \

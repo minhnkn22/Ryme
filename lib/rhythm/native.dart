@@ -7,6 +7,7 @@ import '../ui2/pairing/whoop_firmware_warning.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:openstrap_analytics/onehz.dart' as ana;
 import 'package:provider/provider.dart';
 
 import '../compute/profile.dart' show Profile;
@@ -794,21 +795,28 @@ class _RhythmHomeState extends State<RhythmHome> {
       },
       insights: () => _visit(const _ImpactPage()),
       // The same screen as More → Connect WHOOP; the day is read again on the
-      // way back, so a seed from the new history shows at once. Offered only
-      // while the baseline is still counting nights: a night in progress
-      // hides today's score, and an established baseline has no wait to skip.
+      // way back, so a seed from the new history shows at once. Offered on
+      // today's Home while the baseline is still calibrating — including a
+      // missed-sleep morning where `needMoreNights` is null but fewer than 14
+      // days exist — and hidden once a night is in progress, Recovery exists,
+      // or an established baseline has no wait left to skip.
       connect:
-          widget.data.recoveryState == 'night_in_progress' ||
-              widget.data.readiness.needMoreNights == null
-          ? null
-          : () {
+          today &&
+              widget.data.recoveryState != 'night_in_progress' &&
+              widget.data.readiness.isEmpty &&
+              widget.data.readiness.note?.contains('unstable_baseline:') !=
+                  true &&
+              (widget.data.readiness.needMoreNights != null ||
+                  widget.days.length <= ana.readinessCompositeMinBaseline)
+          ? () {
               if (!mounted) return;
               _visit(
                 WhoopConnectScreen(
                   onImportZip: () async => go(context, const DataScreen()),
                 ),
               );
-            },
+            }
+          : null,
       badge: _badge,
       details: (_, score, data) => _details(score, data, today: today),
       open: (dest) {
@@ -1090,6 +1098,7 @@ class _ImpactState extends State<_Impact> with RevisionReload {
     final repo = repoOf(context);
     final next = await loadJournalImpact(
       () async => repo == null ? const {} : await repo.getJournalInsights(),
+      whoopFallback: repo is LocalRepositoryImpl,
     );
     if (stillNewest(#impact, token)) setState(() => state = next);
   }
