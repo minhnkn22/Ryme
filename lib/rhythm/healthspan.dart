@@ -134,7 +134,7 @@ const double kHealthspanPaceCenter = 1.0;
 const double kHealthspanPaceMax = 3.0;
 
 /// Minimum verified scored pillars for Physiological Age and Pace of Aging.
-const int kHealthspanMinAgePillars = 6;
+const int kHealthspanMinAgePillars = 5;
 const int kHealthspanMinPacePillars = 5;
 
 /// Window lengths and minimum valid-day gates.
@@ -263,7 +263,8 @@ const Map<Pillar, PillarAnchorSpec> kHealthspanAnchors = {
     anchors: _kAerobicAnchors,
     citation: 'Arem et al., JAMA Intern Med 2015; Lee et al., Circulation 2022',
     tableRef: 'Arem 2015 Abstract & Table 2 (n=661,137); Lee 2022 plateau ≥600 min/wk',
-    notes: 'Maps default %HRmax Zones 1–3 at 1× moderate-equivalent minutes; intensity equivalence is an assumption for custom or reserve zones.',
+    notes:
+        'Maps default %HRmax Zones 1–3 at 1× moderate-equivalent minutes; uses native worn days once 21 exist, or imported WHOOP workout zones on their own scale until then. Intensity equivalence is an assumption for custom or reserve zones.',
   ),
 
   // 4. Same joint Arem 2015 / Lee 2022 aerobic curve.
@@ -360,7 +361,8 @@ const Map<Pillar, PillarAnchorSpec> kHealthspanAnchors = {
     ],
     citation: 'Zhang, Shen & Qi, CMAJ 2016 (doi:10.1503/cmaj.150535)',
     tableRef: 'Abstract & Results (>1.2M participants; linear RR 1.09 per 10 bpm >45 bpm, ref 60 bpm)',
-    notes: 'Cohort figure is a seated clinic reading while Ryme uses nocturnal wrist resting heart rate.',
+    notes:
+        'Cohort figure is a seated clinic reading while Ryme uses nocturnal wrist resting heart rate (native once 21 nights exist, or imported WHOOP nights on their own scale until then).',
   ),
 
   // 9. Sedlmeier AM et al., Am J Clin Nutr 2021;113(3):639–646
@@ -469,17 +471,17 @@ Healthspan healthspanOf(
   }
 
   // Pace of Aging on the exact verified intersection of baseline & recent
-  // ending on the same completed local date.
+  // ending on the same completed local date, matching measurement scales.
   final currentPace = _computePace(
     validAge: validAge,
-    baselineThrough: baseline.through,
-    recentThrough: recent.through,
+    baseline: baseline,
+    recent: recent,
     baseByPillar: baseByPillar,
     recentByPillar: recentByPillar,
   );
 
   // Matched prior-week comparison: must have the EXACT same scored pillar
-  // intersection as the current week.
+  // intersection and measurement scales as the current week.
   double? previousPace;
   if (currentPace.pace != null &&
       priorBaseline != null &&
@@ -496,13 +498,14 @@ Healthspan healthspanOf(
     };
     final priorPace = _computePace(
       validAge: validAge,
-      baselineThrough: priorBaseline.through,
-      recentThrough: priorRecent.through,
+      baseline: priorBaseline,
+      recent: priorRecent,
       baseByPillar: priorBaseByPillar,
       recentByPillar: priorRecentByPillar,
     );
     if (priorPace.pace != null &&
-        _samePillarSet(priorPace.intersection, currentPace.intersection)) {
+        _samePillarSet(priorPace.intersection, currentPace.intersection) &&
+        _samePillarScales(priorPace.scales, currentPace.scales)) {
       previousPace = priorPace.pace;
     }
   }
@@ -524,11 +527,17 @@ Healthspan healthspanOf(
   );
 }
 
-({double? pace, bool clamped, Set<Pillar> intersection, String? reason})
+({
+  double? pace,
+  bool clamped,
+  Set<Pillar> intersection,
+  Map<Pillar, bool> scales,
+  String? reason,
+})
 _computePace({
   required bool validAge,
-  required String baselineThrough,
-  required String recentThrough,
+  required HealthspanInputs baseline,
+  required HealthspanInputs recent,
   required Map<Pillar, PillarResult> baseByPillar,
   required Map<Pillar, PillarResult> recentByPillar,
 }) {
@@ -537,18 +546,21 @@ _computePace({
       pace: null,
       clamped: false,
       intersection: const {},
+      scales: const {},
       reason: 'Add your age (18–110) in Profile to estimate Pace of Aging',
     );
   }
-  if (baselineThrough.isEmpty || baselineThrough != recentThrough) {
+  if (baseline.through.isEmpty || baseline.through != recent.through) {
     return (
       pace: null,
       clamped: false,
       intersection: const {},
+      scales: const {},
       reason: '30-day and 6-month windows must end on the same day',
     );
   }
   final intersection = <Pillar>{};
+  final scales = <Pillar, bool>{};
   for (final p in Pillar.values) {
     final b = baseByPillar[p];
     final r = recentByPillar[p];
@@ -560,7 +572,11 @@ _computePace({
         r.scored &&
         r.verified &&
         r.years != null) {
+      final bImported = _usesImportedFallbackScale(p, baseline.pillars[p]);
+      final rImported = _usesImportedFallbackScale(p, recent.pillars[p]);
+      if (bImported != rImported) continue;
       intersection.add(p);
+      scales[p] = bImported;
     }
   }
   if (intersection.length < kHealthspanMinPacePillars) {
@@ -568,6 +584,7 @@ _computePace({
       pace: null,
       clamped: false,
       intersection: intersection,
+      scales: scales,
       reason:
           'Need at least $kHealthspanMinPacePillars matched pillars in both '
           '30-day and 6-month windows (have ${intersection.length})',
@@ -596,6 +613,7 @@ _computePace({
     pace: clampedPace,
     clamped: isClamped,
     intersection: intersection,
+    scales: scales,
     reason: null,
   );
 }
@@ -681,11 +699,19 @@ List<PillarResult> _scoreWindow(
     );
   }
 
-  // Both components must be present on identical covered days, or neither scores.
-  final datesMatch = _sameStringSet(n13, n45);
+  // Both components must be present on identical covered days (either native
+  // worn days, or imported WHOOP workout-zone days when native is empty), or
+  // neither scores.
+  final useImported =
+      n13.isEmpty && n45.isEmpty && (i13.isNotEmpty || i45.isNotEmpty);
+  final datesMatch = useImported
+      ? _sameStringSet(i13, i45)
+      : _sameStringSet(n13, n45);
   if (v13 == null || v45 == null || !datesMatch) {
     final mismatchReason = !datesMatch
-        ? 'Zones 1–3 and Zones 4–5 must cover identical worn days'
+        ? (useImported
+              ? 'Zones 1–3 and Zones 4–5 must cover identical imported days'
+              : 'Zones 1–3 and Zones 4–5 must cover identical worn days')
         : 'Both zone splits are required to score aerobic time';
     return (
       unscored(
@@ -724,6 +750,8 @@ List<PillarResult> _scoreWindow(
   final delta45 = _cleanZero(clampedJoint - clamped13);
   final jointClamped = rawJoint != clampedJoint;
   final c13 = raw13 != clamped13;
+  final valid13 = useImported ? i13.length : n13.length;
+  final valid45 = useImported ? i45.length : n45.length;
 
   return (
     (
@@ -734,7 +762,7 @@ List<PillarResult> _scoreWindow(
       scored: true,
       verified: true,
       clamped: c13,
-      validDays: n13.length,
+      validDays: valid13,
       importedDays: i13.length,
       reason: z13In?.reason,
     ),
@@ -746,7 +774,7 @@ List<PillarResult> _scoreWindow(
       scored: true,
       verified: true,
       clamped: jointClamped && !c13,
-      validDays: n45.length,
+      validDays: valid45,
       importedDays: i45.length,
       reason: z45In?.reason,
     ),
@@ -764,12 +792,18 @@ PillarResult _scoreSinglePillar(
   final importedOnly = (input?.importedDates ?? const <String>{}).difference(
     native,
   );
+  final value = _validatePillarValue(pillar, input?.value);
   final countsImported =
       pillar == Pillar.sleepHours || pillar == Pillar.strength;
-  final validDays = native.length + (countsImported ? importedOnly.length : 0);
+  final scoredFromImportedFallback =
+      pillar == Pillar.restingHr &&
+      value != null &&
+      native.isEmpty &&
+      importedOnly.isNotEmpty;
+  final validDays = scoredFromImportedFallback
+      ? importedOnly.length
+      : native.length + (countsImported ? importedOnly.length : 0);
   final importedDays = importedOnly.length;
-
-  final value = _validatePillarValue(pillar, input?.value);
 
   PillarResult unscored({String? reason}) => (
     pillar: pillar,
@@ -904,6 +938,24 @@ String? _normalizeSex(String? sex) {
     'f' || 'female' => 'f',
     _ => null,
   };
+}
+
+bool _usesImportedFallbackScale(Pillar pillar, PillarInput? input) {
+  if (pillar != Pillar.restingHr &&
+      pillar != Pillar.zones13 &&
+      pillar != Pillar.zones45) {
+    return false;
+  }
+  if (input == null || input.value == null) return false;
+  return input.nativeDates.isEmpty && input.importedDates.isNotEmpty;
+}
+
+bool _samePillarScales(Map<Pillar, bool> a, Map<Pillar, bool> b) {
+  if (a.length != b.length) return false;
+  for (final e in a.entries) {
+    if (b[e.key] != e.value) return false;
+  }
+  return true;
 }
 
 bool _sameStringSet(Set<String> a, Set<String> b) =>

@@ -270,8 +270,10 @@ class HealthspanCopy {
           'the next using the Sleep Regularity Index. Tracked here while full '
           'night-only scoring calibration is verified.',
     Pillar.zones13 =>
-      'Weekly time in Heart Rate Zones 1–3 on days worn at least 10 hours, '
-          'scored on a joint aerobic curve anchored at 150 minutes per week.',
+      'Weekly time in Heart Rate Zones 1–3 on days worn at least 10 hours '
+          '(or imported WHOOP workout zones until 21 native days are '
+          'recorded), scored on a joint aerobic curve anchored at 150 minutes '
+          'per week.',
     Pillar.zones45 =>
       'Weekly time in Heart Rate Zones 4–5 counted alongside Zones 1–3 under '
           'one shared aerobic cap. Vigorous time adds credit and never '
@@ -286,9 +288,10 @@ class HealthspanCopy {
       'Standing aerobic fitness from recent outdoor runs compared with '
           'age- and sex-specific norms.',
     Pillar.restingHr =>
-      'Median nightly resting heart rate from native nights. Note: published '
-          'cohort studies measured seated clinic heart rate, while Ryme reads '
-          'nocturnal wrist resting heart rate.',
+      'Median nightly resting heart rate. Uses your band once 21 native '
+          'nights are recorded, or imported WHOOP nights on their own scale '
+          'until then. Note: published cohort studies measured seated clinic '
+          'heart rate, while Ryme reads nocturnal wrist resting heart rate.',
     Pillar.leanMass =>
       'Optional fat-free mass index from a dated manual lean mass entry and '
           'your Profile height. Tracked here without changing your Ryme Age.',
@@ -356,7 +359,7 @@ class HealthspanCopy {
       'observational cohorts.';
   static const methodSheetCaps =
       'Each pillar is capped at ±4.0 years and the total age offset at ±12.0 '
-      'years. Ryme Age requires at least 6 verified scored pillars covering '
+      'years. Ryme Age requires at least 5 verified scored pillars covering '
       'Sleep, Strain, and Fitness. Pace of Aging compares your 30-day and '
       '6-month windows on the exact same verified pillar set (at least 5 '
       'pillars), mapped onto a −1.0× to 3.0× ruler centered at 1.0×. Values '
