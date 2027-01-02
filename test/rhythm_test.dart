@@ -1,5 +1,14 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// ignore: depend_on_referenced_packages
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
+import 'package:openstrap_edge/app.dart' show OpenStrapApp;
+import 'package:openstrap_edge/coach/coach_config.dart';
+import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/data/local_repository.dart';
 import 'package:openstrap_edge/models/metric.dart';
 import 'package:openstrap_edge/rhythm/native.dart';
@@ -7,7 +16,17 @@ import 'package:openstrap_edge/rhythm/compare.dart';
 import 'package:openstrap_edge/rhythm/day.dart';
 import 'package:openstrap_edge/rhythm/face.dart';
 import 'package:openstrap_edge/rhythm/dashboard.dart';
+import 'package:openstrap_edge/state/app_state.dart';
+import 'package:openstrap_edge/state/clock_format.dart';
+import 'package:openstrap_edge/state/locale_controller.dart';
+import 'package:openstrap_edge/state/prefs.dart';
+import 'package:openstrap_edge/state/units_controller.dart';
+import 'package:openstrap_edge/theme/theme_controller.dart';
+import 'package:openstrap_edge/theme/theme_switcher.dart';
 import 'package:openstrap_edge/ui2/screens/home_screen.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _Repo extends LocalRepository {
   final String served;
@@ -39,7 +58,144 @@ class _Partial extends _Repo {
       throw StateError('stress unavailable');
 }
 
+class _LockedStorage extends FlutterSecureStoragePlatform {
+  int reads = 0;
+  @override
+  Future<String?> read({
+    required String key,
+    required Map<String, String> options,
+  }) async {
+    if (key == 'whoop_api_creds') reads++;
+    throw PlatformException(code: 'locked');
+  }
+
+  @override
+  Future<Map<String, String>> readAll({
+    required Map<String, String> options,
+  }) async => const {};
+  @override
+  Future<bool> containsKey({
+    required String key,
+    required Map<String, String> options,
+  }) async => false;
+  @override
+  Future<void> delete({
+    required String key,
+    required Map<String, String> options,
+  }) async {}
+  @override
+  Future<void> deleteAll({required Map<String, String> options}) async {}
+  @override
+  Future<void> write({
+    required String key,
+    required String value,
+    required Map<String, String> options,
+  }) async {}
+}
+
 void main() {
+  // Keep the cold launch in a separate test isolate from the real Home and
+  // More routes. WhoopApi.instance serializes reads on a Future bound to
+  // the widget test that opened the connection screen, even on read failure.
+  testWidgets('WHOOP sync is tried at launch and on every resume, not after', (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await Prefs.ensureLoaded();
+    // Resume also checks last night's data through the local store.
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final dir = Directory.systemTemp.createTempSync('rhythm_launch_');
+    final name = LocalDb.dbName;
+    LocalDb.dbName = dir.uri.resolve('launch.db').toFilePath();
+    addTearDown(() async {
+      await LocalDb.close();
+      LocalDb.dbName = name;
+      dir.deleteSync(recursive: true);
+    });
+    await t.runAsync(() => LocalDb.instance);
+    // Storage that is still locked: nothing loads, so every attempt reads it.
+    final storage = _LockedStorage();
+    final before = FlutterSecureStoragePlatform.instance;
+    FlutterSecureStoragePlatform.instance = storage;
+    addTearDown(() => FlutterSecureStoragePlatform.instance = before);
+    final app = AppState.forTesting();
+    final coach = CoachConfig();
+    addTearDown(app.dispose);
+    addTearDown(coach.dispose);
+    await t.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppState>.value(value: app),
+          ChangeNotifierProvider<CoachConfig>.value(value: coach),
+          ChangeNotifierProvider<ThemeController>(
+            create: (_) =>
+                ThemeController.seed(AppThemeChoice.dark, Brightness.dark),
+          ),
+          ChangeNotifierProvider<LocaleController>(
+            create: (_) => LocaleController.seed(null),
+          ),
+          ChangeNotifierProvider<UnitsController>(
+            create: (_) => UnitsController.seed(UnitSystem.metric),
+          ),
+          ChangeNotifierProvider<ClockFormatController>(
+            create: (_) => ClockFormatController.seed(ClockFormat.h24),
+          ),
+        ],
+        child: const OpenStrapApp(),
+      ),
+    );
+    themeSwitchKey.currentState!.run(() {});
+    await t.pump(const Duration(milliseconds: 500));
+    expect(storage.reads, 1);
+
+    void move(List<AppLifecycleState> states) =>
+        states.forEach(t.binding.handleAppLifecycleStateChanged);
+    const away = [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ];
+    const back = [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ];
+    move(away);
+    await t.pump();
+    expect(storage.reads, 1);
+    move(back);
+    await t.pump(const Duration(milliseconds: 500));
+    expect(storage.reads, 2);
+
+    await t.pumpWidget(const SizedBox());
+    move(away);
+    move(back);
+    await t.pump();
+    expect(storage.reads, 2);
+  });
+
+  test('cards and the frosted bar keep their text well above AA', () {
+    double contrast(Color a, Color b) {
+      final (x, y) = (a.computeLuminance(), b.computeLuminance());
+      return (math.max(x, y) + .05) / (math.min(x, y) + .05);
+    }
+
+    // Both ends of the bar's frost, laid over the darkest and the lightest
+    // surface that scrolls beneath it.
+    for (final under in [sheet, tile]) {
+      for (final frost in const [Color(0xbd1c252b), Color(0xd113191e)]) {
+        final glass = Color.alphaBlend(frost, under);
+        expect(contrast(subtle, glass), greaterThan(7), reason: '$under');
+        expect(contrast(white, glass), greaterThan(12), reason: '$under');
+      }
+    }
+    expect(contrast(subtle, tile), greaterThan(7));
+    expect(contrast(white, tile), greaterThan(12));
+    // The rim is visible but never louder than the card's text.
+    expect(contrast(hairline, tile), greaterThan(1.2));
+    expect(contrast(hairline, tile), lessThan(contrast(subtle, tile)));
+  });
   testWidgets('comparison shows real pairs and distinguishes missing scores', (
     tester,
   ) async {
@@ -115,7 +271,9 @@ void main() {
     final d = readingsOf(home, const DayExtras(oxygen: 98));
     expect(d.measured, 5);
     expect(d.temperature, '+0.2 °C');
-    expect(d.comparisons.map((c) => c?.direction), [1, null, 0]);
+    expect(d.comparisons.map((c) => c?.direction), [1, null, 0, null, null]);
+    expect(d.assessed, 2);
+    expect(d.monitorSummary, contains('1/2 assessed within range'));
     expect(
       readingsOf(const HomeData(), const DayExtras()).vitals.map((v) => v.$3),
       everyElement('—'),

@@ -152,6 +152,12 @@ void main() {
     expect(tables.toSet().difference(kRestoreClassification.keys.toSet()), isEmpty);
     expect(tables.toSet().difference(kSliceTables.keys.toSet()), isEmpty);
     expect(kRestoreClassification['input_rev'], RestoreClass.rebuildable);
+    for (final name in ['ryme_stress_day', 'ryme_seed', 'ryme_whoop_ref']) {
+      expect(kRestoreClassification[name], name == 'ryme_whoop_ref'
+          ? RestoreClass.localOnly : RestoreClass.rebuildable);
+      expect(kSliceTables[name]!.$1, SliceKeep.none);
+      expect(LocalDb.restoreTablesForTest, isNot(contains(name)));
+    }
     expect(LocalDb.restoreTablesForTest, isNot(contains('input_rev')));
   });
 

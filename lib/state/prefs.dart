@@ -231,4 +231,18 @@ class Prefs {
   /// on a fresh install (so a brand-new user is never shown a changelog) and
   /// before this shipped. Advanced on every launch so the sheet is one-time.
   static const String whatsNewSeenVersion = 'ui.whats_new_seen_version';
+
+  /// Whether provisional WHOOP-seeded Recovery is enabled while native history
+  /// builds. Defaults on; turning it off hides all seeded scores immediately.
+  static bool get rymeSeedEnabled =>
+      Prefs.getBool('rhythm.seedEnabled.v1', true);
+  static Future<bool> setRymeSeedEnabled(bool enabled) =>
+      Prefs.setBoolAcked('rhythm.seedEnabled.v1', enabled);
+
+  /// Optional dated lean body mass JSON (`{"kg": ..., "day": "YYYY-MM-DD"}`)
+  /// for the Healthspan lean-mass pillar. Empty string when unset.
+  static String get rymeLeanMassJson =>
+      Prefs.getString('rhythm.leanMassKg.v1', '');
+  static Future<bool> setRymeLeanMassJson(String json) =>
+      Prefs.setStringAcked('rhythm.leanMassKg.v1', json);
 }

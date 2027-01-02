@@ -41,18 +41,57 @@ This evidence leaves open what future projects might achieve. For an everyday tr
 
 ## Parity review
 
-**1:1 parity is not established.** The reference is the [public iPhone listing](https://apps.apple.com/us/app/whoop/id933944389) and the feature descriptions below. These are selected marketing screens and published behavior. No signed iOS build, paired physical strap, personal export or complete interactive reference session was available. The comparison covers the visible screens and the implementation, with no pixel-match or numerical-equivalence claim.
+**1:1 parity is not established.** This table was first written against the [public iPhone listing](https://apps.apple.com/us/app/whoop/id933944389) and the feature descriptions below, and updated on 1 January 2027 for the parity build. The screen-by-screen comparison with the installed WHOOP 5.84.0 app follows the table. Nothing here claims a pixel match or numerical equivalence, and the parity build has not yet run on the owner’s iPhone with the band.
 
 | Area | Ryme after review | Remaining difference |
 | --- | --- | --- |
 | [Home and navigation](https://support.whoop.com/s/article/Navigating-the-WHOOP-Mobile-App?language=en_US) | The default dark layout has Home, Health, Community, More and Coach. Swipe between the three score breakdowns, inspect a week of readings, jump between days, check both monitors and Daily Outlook or open a saved workout directly. | Branding, icons and many detail screens differ. The flame represents workout days. More opens the original sleep planner and workout screens. Light and Vitals only modes use the upstream layout. |
-| [Sleep](https://support.whoop.com/s/article/WHOOP-Sleep?language=en_US) | An exported Sleep Performance value takes priority on an imported day. Imported consistency, need, debt and efficiency remain distinct. The breakdown charts sleep timing across seven dates and available stage totals. The standard dial shows time asleep versus need. The optional estimate adds schedule overlap and efficiency. | WHOOP combines sufficiency, consistency, efficiency and high sleep stress. Local sleep staging, need and stress processing differ. No high-stress percentage is inferred. |
-| [Recovery](https://support.whoop.com/s/article/WHOOP-Recovery?language=en_US) | The Ryme dial uses red through 33%, yellow at 34–66% and green from 67%. The preview shares this logic. Imported Recovery is labeled. The standard model uses eligible HRV, resting HR, respiration and temperature signals. A second estimate uses HRV, sleep and schedule overlap. | WHOOP describes sleep-stage and time weighting for HRV. Its full score calibration is unavailable. Ryme’s usual ranges use OpenStrap baselines after 14 qualifying nights. The upstream analysis screens and notifications retain their own score interpretation. |
-| [Strain](https://support.whoop.com/s/article/WHOOP-Strain?language=en_US) | Nonlinear 0–21 day score, target, five heart rate zones, steps, energy, workouts and time in logged strength activities with overlaps counted once. Exported Strain is labeled. The optional model measures cardiovascular load between consecutive main sleep onsets. | Ryme’s local model uses cardiovascular training impulse. WHOOP also models muscular load. Strength logging alone does not reproduce that load. Day boundaries can differ. |
-| [Health Monitor](https://support.whoop.com/s/article/WHOOP-Health-Monitor-Report?language=en_US) | Five slots for HRV, resting HR, breathing rate, measured SpO₂ and skin temperature. Personal range indicators on the first three when available. Temperature changes and imported absolute temperatures have different labels. | The count indicates coverage. Five readings do not establish that all are within range. A relative oxygen dip index is never rendered as saturation. A band may yield fewer than five values. |
-| [Stress Monitor](https://support.whoop.com/s/article/Get-to-Know-the-Stress-Monitor?language=en_US) | On-demand five-minute RR estimates on a 0–3 display, a live rolling window on supported feeds, daily distribution, chart scrubbing, three-hour zoom and breathing. The nightly 0–100 index is separate. | Ryme uses OpenStrap’s Baevsky index mapping. It has no verified match to WHOOP’s stress model, movement filtering or coverage. Exercise can affect the result. Missing windows are excluded. |
+| [Sleep](https://support.whoop.com/s/article/WHOOP-Sleep?language=en_US) | An exported Sleep Performance value takes priority on an imported day. Imported consistency, need, debt and efficiency remain distinct. The breakdown has the five WHOOP sections (stages, hours versus needed, consistency, efficiency, sleep stress) and a Sleep Coach card. The standard dial shows time asleep versus need. The optional estimate adds schedule overlap and efficiency. | WHOOP combines sufficiency, consistency, efficiency and high sleep stress. Local sleep staging, need and stress processing differ. Sleep stress needs 70% beat coverage and is otherwise blank. It does not feed the Sleep dial. |
+| [Recovery](https://support.whoop.com/s/article/WHOOP-Recovery?language=en_US) | The Ryme dial uses red through 33%, yellow at 34–66% and green from 67%. Imported Recovery is labeled. The standard model uses eligible HRV, resting HR, respiration and temperature signals. Until it has 14 native nights, an optional estimate compares tonight’s band readings with WHOOP history. It is marked as an estimate on the dial, mini-rings and week chart, and a native score always replaces it. | WHOOP describes sleep-stage and time weighting for HRV. Its full score calibration is unavailable. The seeded estimate stays blank when WHOOP and band readings have not been shown to agree. The upstream analysis screens and notifications retain their own score interpretation. |
+| [Strain](https://support.whoop.com/s/article/WHOOP-Strain?language=en_US) | Nonlinear 0–21 day score, cardio target, five heart rate zones, steps, energy, workouts and time in logged strength activities with overlaps counted once. Exported Strain is labeled. Logged sets add a muscular load estimate to native days, with the cardio score shown beside it. The optional open model measures cardiovascular load between consecutive main sleep onsets. | WHOOP measures muscular load from wrist motion. Ryme’s comes only from sets the user logs. It is never added to an exported day, an open-model score or a personally corrected score. Day boundaries can differ. |
+| [Health Monitor](https://support.whoop.com/s/article/WHOOP-Health-Monitor-Report?language=en_US) | Five columns: breathing rate, measured SpO₂, resting HR, HRV and skin temperature. A tick needs a reading and a personal range in the same unit. `N/5` appears only when all five can be assessed. Otherwise the summary gives the assessed count and names what is missing. | A relative oxygen dip index is never rendered as saturation. Imported absolute temperatures have no comparable range, so they are shown without a tick. |
+| [Stress Monitor](https://support.whoop.com/s/article/Get-to-Know-the-Stress-Monitor?language=en_US) | Saved five-minute estimates on a 0–3 display, refreshed while the app is open. Logged workouts and high movement are excluded. Low, Medium and High durations, chart scrubbing, three-hour zoom, a live rolling window on supported feeds and breathing. The nightly 0–100 index is separate. | Ryme uses OpenStrap’s Baevsky index mapping, with no verified match to WHOOP’s model. There is no background catch-up and no comparison with a typical weekday. Missing windows stay blank. |
 | Workouts, alarms, journal, Coach and health integrations | Existing OpenStrap workflows and optional model providers. | No verified match for detection, advice, haptics, journal insights, background delivery or Apple Health behavior on this phone. Some optional providers may charge or receive user data. |
-| Community, Healthspan, Advanced Labs and premium services | Community has a private leaderboard for a single date and metric. Friends’ results are entered manually and stay in memory. Some local health trends and lab records are available. | No WHOOP community, matching WHOOP Age or Pace of Aging model, vendor lab service or associated hosted features. This review concerns a standard 5.0, with no assumption of MG features. |
+| Healthspan | Ryme Age, Pace of Aging on the same −1.0x to 3.0x ruler and nine pillars with six-month and 30-day averages. Seven pillars are scored from published research. Two are tracked without a score. | An independent estimate. WHOOP’s model, weights and cohort are not public, so the two ages are not interchangeable. |
+| Community, Advanced Labs and premium services | Community has a private leaderboard for a single date and metric. Friends’ results are entered manually and stay in memory. Some lab records are available. | No WHOOP community, vendor lab service or associated hosted features. This review concerns a standard 5.0, with no assumption of MG features. |
+
+### Screen and control audit against WHOOP 5.84.0
+
+Compared on 1 January 2027 with live captures of WHOOP 5.84.0 on a 402 × 874 point iPhone, taken at the top of each screen and at each scroll stop. The captures are private and are not in this repository. Ryme was checked in widget tests at 320 × 568, 390 × 844, 402 × 874 and 430 × 932 points, at normal and doubled text size, and by eye from rendered Home, Health and More screens with made-up data. **It has not been compared side by side on the phone.**
+
+“Match” means the same control in the same position doing the same job. It does not cover icons, artwork, motion or exact spacing.
+
+| Screen and stop | Match | Different or missing |
+| --- | --- | --- |
+| Navigation bar | Four-tab pill (Home, Health, Community, More) with a separate round Coach button. Back history and safe areas are kept. | The bar sits on a solid strip. WHOOP’s floats over the page. Community is a local private board. |
+| Home, top | Profile, flame, day picker and battery in the header. Three tappable rings, Insight card, Health and Stress Monitor side by side. | The Ryme logo sits above the rings. The flame counts workout days. |
+| Home, scrolled | Compact Sleep, Recovery and Strain rings stay pinned once the large rings leave the screen. | Ring labels shorten at large text sizes. |
+| Home, My Day | `+` menu, Daily Outlook pill, activities with both buttons, Tonight’s Sleep with bedtime, alarm and EDIT ALARM, seven-day journal strip with BEHAVIOR INSIGHTS. | A heart rate timeline card follows the journal. Past dates leave out the outlook, `+` and Tonight’s Sleep. |
+| Home, My Dashboard | HRV, resting HR, steps, heart rate zones and strength time. Each row opens its detail. | No CUSTOMIZE button, 30-day average or trend arrow. |
+| Health, top | HEALTH title, connection status, Ryme Age orb, Pace of Aging ruler, GO TO HEALTHSPAN. | The orb is Ryme’s own drawing. |
+| Health, scrolled | Five-column Health Monitor, then the Stress preview with high-stress time and the day’s curve. | No weekday comparison and no live value on the preview. Rows for Health details and Fitness Age are added at the end. |
+| Healthspan, top to end | Week switcher, method sheet, age and pace collapsing into a pinned bar, Sleep, Strain and Fitness groups, expandable pillar rows with both averages. Lean mass can be typed in. | VIEW TREND opens the nearest existing Ryme screen, which can cover a different range. |
+| Sleep breakdown | Stages with restorative total, hours versus needed, consistency, efficiency with wake events, sleep stress, week chart. | No typical ranges, 30-day averages or optimal bed and wake lines, and no W / M / 6M switch on this page. |
+| Recovery breakdown | Large ring, contributor card with arrows against the usual range, behavior insights, week chart in red, yellow and green. | Arrows compare with the personal range. WHOOP compares with the last 30 days. |
+| Strain breakdown | Ring with target, zones, strength time and steps, week chart. Cardio strain and muscular load appear when sets were logged. | The target is hidden when lifting is included because it covers cardio only. No 30-day baselines. |
+| Health Monitor detail | Live heart rate card today, then the vitals with their ranges and the same assessed count as Home. | The vitals are rows, where WHOOP uses a two-column grid. |
+| Stress Monitor detail | Date switcher, gauge, full-day curve with shaded workouts, three-hour zoom, Low, Medium and High totals. | No typical-weekday bar and no percentage change pills. |
+| Journal entry | Existing OpenStrap journal, reached from Home and More. | Layout and controls were not rebuilt to match WHOOP’s journal. |
+| More | Healthspan, Connect WHOOP, Health details, training, sleep, alarm, data and device links. | Order and entries are Ryme’s own. |
+
+**Inputs that are not available**
+
+- WHOOP’s scoring code and calibration, its community, labs and challenges, and its wrist-motion muscular load.
+- Typical sleep-stage ranges and 30-day averages are not computed by the current engines. The screens leave them out.
+- When only some logged sets have a usable weight, the muscular load is the part that could be scored. The Strain page does not yet say that the total is partial, because the saved result does not carry that flag.
+- In Vitals only mode, Home uses the original OpenStrap layout. Health keeps the vitals and leaves out the age, pace and stress scores.
+
+**Order of precedence**
+
+1. An imported day keeps its exported scores. No estimate is added to it.
+2. A native Recovery always beats the WHOOP-history estimate. The estimate also needs a settled night for that same date.
+3. The open models and personal corrections apply as before. When either one sets the Strain dial, muscular load is left off.
+4. Turning off an estimate restores the original native dial exactly.
 
 ### What independent score research tells us
 
@@ -109,6 +148,23 @@ For each of the three dials, Ryme requires at least 28 distinct usable paired da
 | Service continuity | History recorded during an active subscription cannot predict future access. Keep an independent export. The app does not modify firmware or issue subscription credentials. |
 
 ## Checks performed
+
+### Wave 3 review, 1 January 2027
+
+- The pinned analytics library serializes absent Recovery as a dash. The integration test now uses that output and checks native takeover, ineligible nights and immediate removal of disabled estimates. Home reads the same masked stress results as the monitor. Sleep and strength colors follow the signed Healthspan curves.
+- WHOOP sync binds the account in secure storage before writing any history, even if rollup later fails. Day deletion, merge restore and disconnect preserve that binding until a full reset. Malformed pages stop the import before cursor advancement. Sparse API records no longer acquire invented sleep values.
+- Restore treats stress and seeds as rebuildable and WHOOP references as local only. All three are excluded from diagnostic slices. The reload guard follows CSV imports through the shared import path.
+- The focused seed, integration and API run passed 70 tests. The standalone preview built with the pinned analytics implementation. Its web copy uses only the standing VO₂ module because the full pipeline includes integers the JavaScript compiler cannot represent. The generated demo package lives under `.dart_tool` so the app analyzer does not include these temporary copies. The web output remains at `build/rhythm_demo/build/web`.
+
+### Initial parity build, 1 January 2027
+
+- `tool/verify_rhythm.sh` reported no analysis issues and all 935 tests passed. It now covers every Rhythm, WHOOP and Ryme store test. Analysis of the whole repository was also clean.
+- The stored-day replay matched its fixture in UTC, Asia/Kolkata and America/New_York, so saved OpenStrap calculations are unchanged.
+- `test/rhythm_parity_integration_test.dart` follows made-up WHOOP history through a seeded Recovery to native takeover, and checks that turning each estimate off restores the native dial. It also drives the dark Home and Health tabs, back history, light theme, Vitals only mode and the sync at launch and resume.
+- A run of the whole test suite stopped at its one-hour limit with more than 6,400 tests passed. Rerunning the affected files left 19 failures, including checks for the OpenStrap name, the original Home guides and timing. Wave 3 addressed the new table classification and import signal checks separately.
+- No band, phone or real WHOOP account was used.
+
+### First review, 26 December 2026
 
 - Static analysis reported no issues in the changed Dart paths. All 484 targeted tests passed, including widget tests at 320, 390 and 430 logical pixels, synthetic 5.0 storage and pairing tests, historical import and readiness tests. The 50.44.1.0 test distinguished unchanged and advancing timestamps, released the live stream on exit and exercised an offline reconnect with a simulated band. The compact comparison result screen was also exercised at 320 pixels. The Linux test harness logged a missing secure-storage plugin in the optional Hue integration, which was outside this review.
 - A loaded Linux run exposed a reconnect test closing SQLite before its background write finished and a crash in the SQLite worker during the Gen 5 migration test. The reconnect check now waits for its scheduled job. The migration check can use the same single-isolate driver as the replay. Both changes are confined to test code.

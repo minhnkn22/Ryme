@@ -106,6 +106,8 @@ const Map<String, String> kSecretsNotBackedUp = {
       'credential; connect again on the new phone',
   'lib/integrations/hue.dart': 'Hue bridge link key and certificate pin are '
       'credentials for one bridge; link the bridge again on the new phone',
+  'lib/integrations/whoop_api.dart': 'WHOOP client credentials, OAuth tokens '
+      'and sync cursor stay in secure storage; connect again on the new phone',
 };
 
 /// The app root reloads presentation controllers after AppState adopts prefs.
@@ -224,6 +226,10 @@ const Map<String, String> kPrefTypes = {
   'onboarding_choice': 'string',
   'phone_steps': 'bool',
   'phone_steps_healthstore_purged': 'bool',
+  'rhythm.displayCalibration.v1': 'string',
+  'rhythm.leanMassKg.v1': 'string',
+  'rhythm.openDials.v1': 'string',
+  'rhythm.seedEnabled.v1': 'bool',
   'rough_night.ask': 'string',
   'rough_night.dismissed': 'string',
   'share.map_tiles.carto': 'bool',

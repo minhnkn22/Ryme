@@ -8,6 +8,7 @@ import 'ai/briefing.dart' show BriefingPeriod;
 import 'coach/coach_config.dart';
 import 'data/db.dart';
 import 'data/backup_extras.dart' show settingsRestoredSignal;
+import 'integrations/whoop_api.dart' show WhoopApi;
 import 'l10n/app_localizations.dart';
 import 'notify/notification_service.dart';
 import 'notify/tap_router.dart';
@@ -42,7 +43,7 @@ import 'ui2/screens/log_workout.dart';
 import 'ui2/screens/detected_activities.dart';
 import 'ui2/screens/nutrition_screen.dart';
 import 'ui2/screens/sleep_tab.dart';
-import 'rhythm/native.dart' show rhythmHub;
+import 'rhythm/native.dart' show HealthHome, rhythmHub;
 import 'ui2/screens/wellness_screen.dart';
 import 'ui2/screens/workout_screen.dart';
 import 'ui2/ui2.dart';
@@ -94,6 +95,10 @@ class _OpenStrapAppState extends State<OpenStrapApp> with WidgetsBindingObserver
 
       final app = context.read<AppState>();
       if (app.isPaired) app.openSession();
+      // A launch the OS made in the background is not a reason to go online.
+      if (screenReadsForeground(WidgetsBinding.instance.lifecycleState)) {
+        unawaited(WhoopApi.instance.maybeAutoSync(app));
+      }
     });
   }
 
@@ -195,6 +200,8 @@ class _OpenStrapAppState extends State<OpenStrapApp> with WidgetsBindingObserver
       unawaited(WidgetService.refresh(app.repo));
       if (app.isPaired) app.openSession();
       app.startScaleWatcher();
+      // No-op unless WHOOP is connected; at most one attempt every six hours.
+      unawaited(WhoopApi.instance.maybeAutoSync(app));
     } else if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
@@ -615,6 +622,11 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
   GuideShellLink? _guideShell;
   bool _persistSelection = true;
 
+  /// The guides walk the full Health screen. Once one has run, the dark tab
+  /// keeps that screen until the user next picks a tab, so ending a guide does
+  /// not swap the page under them.
+  bool _guidedHealth = false;
+
   @override
   void initState() {
     super.initState();
@@ -743,6 +755,8 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
     // SELECT, not watch: a bool that flips twice a workout, not the ~1 Hz
     // AppState tick.
     final live = context.select<AppState, bool>((a) => a.activeWorkout != null);
+    final guided = context.select<GuideRunner?, bool>((g) => g?.activeRun != null);
+    if (guided) _guidedHealth = true;
     return AppShell(
       initial: _domain,
       coach: () => go(context, const CoachScreen()),
@@ -750,6 +764,7 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
       selection: _selection,
       banner: live ? const _LiveSessionBar() : null,
       onSelect: (d) {
+        if (!guided && _guidedHealth) setState(() => _guidedHealth = false);
         _domain = d;
         if (_persistSelection) Prefs.setInt(Prefs.shellTabV2, d.index);
         // Manual tab changes (and Back) must update the notifier too:
@@ -761,7 +776,9 @@ class _ShellState extends State<AppMainShell> implements GuideShellLink {
         ShellDomain.today => const HomeScreen(rhythm: true),
         ShellDomain.sleep => const SleepTab(),
         ShellDomain.activity => const WorkoutScreen(),
-        ShellDomain.health => const HealthScreen(),
+        ShellDomain.health => P.of(c).dark && !_guidedHealth
+            ? const HealthHome()
+            : const HealthScreen(),
       },
     );
   }

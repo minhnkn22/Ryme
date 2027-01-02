@@ -134,6 +134,7 @@ import '../notify/habit_reminders.dart';
 import '../notify/med_buzzer.dart';
 import '../integrations/hue.dart' show HueBridge, hueSunriseFor;
 import '../integrations/intervals_icu.dart' show IntervalsIcu;
+import '../integrations/whoop_api.dart' show resetWhoopForWipe;
 import '../notify/notification_center.dart';
 import '../notify/notification_event.dart';
 import '../notify/notification_prefs.dart';
@@ -805,30 +806,43 @@ class AppState extends ChangeNotifier {
   /// landed sixty sessions as a no-op.
   WhoopImportResult? lastWhoopImport;
 
-  /// WHOOP export CSV(s) → derived-snapshot days (+ workouts). BETA.
-  Future<int> importWhoopCsvs(
-    List<String> paths, {
-    void Function(int days)? onProgress,
-    int? resetGeneration,
-  }) async {
+  /// Shared WHOOP import entry point (ZIP and Developer API). Forwards the
+  /// non-null engine and profile without taking the storage lock itself; the
+  /// underlying importer acquires `withStorageOperation` once.
+  Future<WhoopImportResult> runWhoopImport(
+    Future<WhoopImportResult> Function(DerivationEngine engine, Profile profile)
+    body,
+  ) async {
     try {
-      final res = await WhoopImporter.importFiles(
-        paths,
-        engine: _derive,
-        profile: _profile,
-        onProgress: onProgress,
-        resetGeneration: resetGeneration,
-      );
+      final res = await body(_derive, _profile);
       lastWhoopImport = res;
       bumpInsights(); // see importNoopCsv — imported rows have to reach the tabs
       notifyListeners();
-      return res.days;
+      return res;
     } on WhoopPartialImportException catch (e) {
       lastWhoopImport = e.partial;
       bumpInsights();
       notifyListeners();
       rethrow;
     }
+  }
+
+  /// WHOOP export CSV(s) → derived-snapshot days (+ workouts). BETA.
+  Future<int> importWhoopCsvs(
+    List<String> paths, {
+    void Function(int days)? onProgress,
+    int? resetGeneration,
+  }) async {
+    final res = await runWhoopImport(
+      (engine, profile) => WhoopImporter.importFiles(
+        paths,
+        engine: engine,
+        profile: profile,
+        onProgress: onProgress,
+        resetGeneration: resetGeneration,
+      ),
+    );
+    return res.days;
   }
 
   /// Another device's exported OpenStrap DB (.db) → merge into the local store.
@@ -2135,6 +2149,12 @@ class AppState extends ChangeNotifier {
         resetLeftIntegrationCreds = true;
         _log('[reset] hue clear failed: $e');
       }
+      try {
+        await (debugResetWhoopForWipe?.call() ?? resetWhoopForWipe());
+      } catch (e) {
+        resetLeftIntegrationCreds = true;
+        _log('[reset] whoop clear failed: $e');
+      }
 
       // Voice cues: choice, enabled flag and the installed packs' files. Before
       // the preference clear so a failure there cannot leave the packs behind.
@@ -3060,6 +3080,14 @@ class AppState extends ChangeNotifier {
   @visibleForTesting
   set debugRefreshActivityReviews(Future<bool?> Function(Profile profile)? value) =>
       _deriveCoordinator.debugRefreshActivityReviews = value;
+  @visibleForTesting
+  Future<void> Function()? get debugCatchUpStressCache =>
+      _deriveCoordinator.debugCatchUpStressCache;
+  @visibleForTesting
+  set debugCatchUpStressCache(Future<void> Function()? value) =>
+      _deriveCoordinator.debugCatchUpStressCache = value;
+  @visibleForTesting
+  Future<void> Function()? debugResetWhoopForWipe;
 
   /// Run one post-drain derive pass directly, as the scheduler's run callback
   /// does. Tests only.

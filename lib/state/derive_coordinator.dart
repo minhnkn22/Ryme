@@ -12,6 +12,7 @@ import '../data/local_repository.dart';
 import '../telemetry/health_uploader.dart';
 import '../telemetry/telemetry_service.dart';
 import '../integrations/intervals_icu.dart';
+import '../rhythm/stress_cache.dart' show catchUpStressCache;
 import '../widget/widget_service.dart';
 
 /// One derive pass's engine call (`DerivationEngine.run`'s shape).
@@ -111,6 +112,15 @@ class DeriveCoordinator {
   DeriveRunHook? debugDeriveRun;
   Future<int> Function(Profile profile)? debugRescanRecent;
   Future<bool?> Function(Profile profile)? debugRefreshActivityReviews;
+  Future<void> Function()? debugCatchUpStressCache;
+
+  Future<void> _triggerStressCacheCatchUp() async {
+    try {
+      await (debugCatchUpStressCache?.call() ?? catchUpStressCache());
+    } catch (e) {
+      _log('[derive] stress cache catch-up failed: $e');
+    }
+  }
 
   /// Compute trigger: kick the DerivationEngine after data is persisted.
   /// [heavy]=false is the bounded light pass (TODAY when raw has reached today,
@@ -232,6 +242,9 @@ class DeriveCoordinator {
       // widget, Watch mirror, Siri intents (WidgetService.refresh).
       unawaited(WidgetService.refresh(_repo()));
       unawaited(IntervalsIcu.instance.pushAfterDerive());
+      if (outcome == DeriveRunOutcome.done && !_background() && !_disposed) {
+        unawaited(_triggerStressCacheCatchUp());
+      }
       // "Recovery ready" push, on light passes too: it waits for the settled
       // night (#448), and once a heavy has run before the edge passed the
       // wake, only light drains are left to see it settle.

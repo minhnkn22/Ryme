@@ -204,17 +204,22 @@ void main() {
   // live tabs have already finished reading.
   test('every AppState importer raises the signal', () {
     final src = File('lib/state/app_state.dart').readAsStringSync();
-    for (final m in const [
-      'Future<int> importNoopCsv(',
-      'Future<int> importWhoopCsvs(',
-      'Future<int> importEdgeBackup(',
-    ]) {
+    String methodBody(String m) {
       final at = src.indexOf(m);
       expect(at, greaterThan(0), reason: '$m has moved or been renamed');
       // The method body, to its closing brace at class indent (a fixed
       // character window broke whenever an importer grew).
-      final body = src.substring(at, src.indexOf('\n  }\n', at));
-      expect(body, contains('bumpInsights()'),
+      return src.substring(at, src.indexOf('\n  }\n', at));
+    }
+
+    expect(methodBody('Future<int> importWhoopCsvs('),
+        contains('await runWhoopImport('));
+    for (final m in const [
+      'Future<int> importNoopCsv(',
+      'Future<WhoopImportResult> runWhoopImport(',
+      'Future<int> importEdgeBackup(',
+    ]) {
+      expect(methodBody(m), contains('bumpInsights()'),
           reason: '$m writes durable rows and no screen is told');
     }
   });

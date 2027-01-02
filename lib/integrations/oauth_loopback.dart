@@ -28,6 +28,25 @@ String oauthRandom() {
   return base64Url.encode(List.generate(32, (_) => r.nextInt(256))).replaceAll('=', '');
 }
 
+const _stateAlphabet =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+String _oauthState(int? length) {
+  if (length == null) return oauthRandom();
+  final r = Random.secure();
+  return String.fromCharCodes(
+    List.generate(length, (_) => _stateAlphabet.codeUnitAt(r.nextInt(_stateAlphabet.length))),
+  );
+}
+
+bool _isAddressInUse(SocketException e) {
+  final code = e.osError?.errorCode;
+  if (code == 48 || code == 98 || code == 10048) return true;
+  final msg = '${e.message} ${e.osError?.message ?? ''}'.toLowerCase();
+  return msg.contains('address already in use') ||
+      msg.contains('shared flag to bind');
+}
+
 /// RFC 7636 S256 challenge for [verifier].
 String pkceChallenge(String verifier) =>
     base64Url.encode(sha256.convert(ascii.encode(verifier)).bytes).replaceAll('=', '');
@@ -49,10 +68,17 @@ class LoopbackAuth {
   /// `localhost` to either.
   final String host;
   final String path;
+  final int port;
+  final int? stateLength;
   final List<HttpServer> _servers = [];
   bool _cancelled = false;
 
-  LoopbackAuth({this.host = '127.0.0.1', this.path = '/callback'});
+  LoopbackAuth({
+    this.host = '127.0.0.1',
+    this.path = '/callback',
+    this.port = 0,
+    this.stateLength,
+  });
 
   void cancel() {
     _cancelled = true;
@@ -68,17 +94,41 @@ class LoopbackAuth {
     required Future<bool> Function(Uri) open,
     Duration timeout = const Duration(minutes: 10),
   }) async {
-    final v4 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    _servers.add(v4);
-    if (host == 'localhost') {
-      try {
-        _servers.add(await HttpServer.bind(InternetAddress.loopbackIPv6, v4.port));
-      } catch (_) {} // no IPv6 loopback: the browser falls back to IPv4
+    if (port < 0 || port > 65535) {
+      throw OAuthException('Local callback port must be between 0 and 65535.');
     }
+    if (stateLength != null && stateLength! < 8) {
+      throw OAuthException('Sign-in state length must be at least 8 characters.');
+    }
+    if (_cancelled) throw OAuthException('Sign-in was cancelled.');
     try {
+      final HttpServer v4;
+      try {
+        v4 = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+      } on SocketException catch (e) {
+        if (port != 0 && _isAddressInUse(e)) {
+          throw OAuthException(
+            'Local callback port $port is already in use. Close the app using it or pick a different port.',
+          );
+        }
+        throw OAuthException('Could not start the local sign-in listener.');
+      }
+      _servers.add(v4);
+      if (host == 'localhost') {
+        try {
+          _servers.add(await HttpServer.bind(InternetAddress.loopbackIPv6, v4.port));
+        } on SocketException catch (e) {
+          if (port != 0 && _isAddressInUse(e)) {
+            throw OAuthException(
+              'Local callback port $port is already in use. Close the app using it or pick a different port.',
+            );
+          }
+          // no IPv6 loopback: the browser falls back to IPv4
+        } catch (_) {} // no IPv6 loopback: the browser falls back to IPv4
+      }
       if (_cancelled) throw OAuthException('Sign-in was cancelled.');
       final redirectUri = 'http://$host:${v4.port}$path';
-      final state = oauthRandom(), verifier = oauthRandom();
+      final state = _oauthState(stateLength), verifier = oauthRandom();
       final got = Completer<Map<String, String>>();
       // A cancel can fail this before the await below is reached; the await
       // still delivers the error, this only stops it counting as unhandled.
@@ -105,7 +155,9 @@ class LoopbackAuth {
       if (q['code'] == null) throw OAuthException('Sign-in returned no code.');
       return LoopbackResult(q, redirectUri, verifier);
     } finally {
-      for (final s in _servers) {
+      final servers = List<HttpServer>.of(_servers);
+      _servers.clear();
+      for (final s in servers) {
         await s.close(force: true);
       }
     }

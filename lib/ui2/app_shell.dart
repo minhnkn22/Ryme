@@ -210,9 +210,8 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext c) {
     final p = P.of(c);
-    final active = p.dark && widget.coach != null && widget.hub != null
-        ? _overlay
-        : null;
+    final rhythmBar = widget.coach != null && widget.hub != null && p.dark;
+    final active = rhythmBar ? _overlay : null;
     return PopScope<Object?>(
       canPop: _history.isEmpty && active == null,
       onPopInvokedWithResult: (didPop, _) {
@@ -220,38 +219,74 @@ class _AppShellState extends State<AppShell> {
       },
       child: Scaffold(
         backgroundColor: p.bg,
+        // The dark bar floats: the Ryme pages scroll on underneath its glass
+        // and pad their own ends past it. Light keeps a solid bar.
+        extendBody: rhythmBar,
         body: SafeArea(
           bottom: false,
-          child: Column(
-            children: [
-              Expanded(
-                child: IndexedStack(
-                  index: active == null
-                      ? _current.index
-                      : ShellDomain.values.length + active - 2,
-                  children: [
-                    // An unvisited tab is an empty box, not a built screen — the
-                    // old shell built all forty screens' worth of state on launch.
-                    for (final d in ShellDomain.values)
-                      if (_built.contains(d))
-                        widget.builder(c, d)
-                      else
-                        const SizedBox.shrink(),
-                    if (widget.hub != null)
-                      for (final i in [2, 3])
-                        if (_hubs.contains(i))
-                          widget.hub!(i, _select)
-                        else
-                          const SizedBox.shrink(),
-                  ],
+          child: Builder(
+            builder: (b) {
+              // Under a floating bar this is the bar's height, home indicator
+              // included; otherwise the plain safe area.
+              final under = rhythmBar ? MediaQuery.paddingOf(b).bottom : 0.0;
+              final banner = widget.banner;
+              // Sleep and Activity are not Ryme pages and end at the bar. A
+              // banner lifts everything above the bar.
+              Widget fit(Widget child, {required bool stop}) => Padding(
+                padding: EdgeInsets.only(bottom: stop ? under : 0),
+                child: MediaQuery.removePadding(
+                  context: b,
+                  removeBottom: stop,
+                  child: child,
                 ),
-              ),
-              if (widget.banner != null) widget.banner!,
-            ],
+              );
+              return Column(
+                children: [
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                      context: b,
+                      removeBottom: rhythmBar && banner != null,
+                      child: IndexedStack(
+                        index: active == null
+                            ? _current.index
+                            : ShellDomain.values.length + active - 2,
+                        children: [
+                          // An unvisited tab is an empty box, not a built
+                          // screen — the old shell built all forty screens'
+                          // worth of state on launch.
+                          for (final d in ShellDomain.values)
+                            if (_built.contains(d))
+                              fit(
+                                widget.builder(c, d),
+                                stop:
+                                    rhythmBar &&
+                                    banner == null &&
+                                    (d == ShellDomain.sleep ||
+                                        d == ShellDomain.activity),
+                              )
+                            else
+                              const SizedBox.shrink(),
+                          if (widget.hub != null)
+                            for (final i in [2, 3])
+                              if (_hubs.contains(i))
+                                widget.hub!(i, _select)
+                              else
+                                const SizedBox.shrink(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (banner != null)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: under),
+                      child: banner,
+                    ),
+                ],
+              );
+            },
           ),
         ),
-        bottomNavigationBar:
-            widget.coach != null && widget.hub != null && p.dark
+        bottomNavigationBar: rhythmBar
             ? RhythmBar(
                 index:
                     active ??

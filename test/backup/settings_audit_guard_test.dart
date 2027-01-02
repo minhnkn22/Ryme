@@ -79,6 +79,9 @@ const _mustTravel = {
   'health_weight_maybe_landed:d1', 'health_weight_trimmed:d1',
   // Heart rate broadcast mirror; the strap's reading wins on connect.
   'band.hr_broadcast.AA:BB',
+  // Ryme user settings and optional dated lean-mass entry travel with backups.
+  'rhythm.displayCalibration.v1', 'rhythm.openDials.v1',
+  'rhythm.seedEnabled.v1', 'rhythm.leanMassKg.v1',
   'future.setting',
 };
 
